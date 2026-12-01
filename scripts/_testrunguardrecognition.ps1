@@ -16,7 +16,7 @@
         'python -m pytest tests/unit',
         'npm test',
         'npm run test:unit',
-        'cargo test --all',
+        # Cargo tests need local-build approval; that path is checked in _testrunguardpolicy.ps1.
         'go test ./...',
         'dotnet test MySolution.sln',
         'npx --no-install vitest run',
@@ -43,7 +43,7 @@
         'git status --porcelain',
         'npm run build',
         'npm install --no-audit',
-        'cargo check',
+        'cargo fmt --check',
         'go vet ./...',
         'dotnet build',
         'Copy-Item .\tests\fixtures\sample.json .\out\sample.json',

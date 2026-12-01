@@ -43,6 +43,14 @@ $ghMock = @'
 $mockDir = $env:GH_MOCK_DIR
 if (-not $mockDir) { exit 1 }
 $a = @($args)
+if (($a -join '|') -like 'repo|view|*|--json|description,homepageUrl') {
+    $f = Join-Path $mockDir 'about.json'
+    if (-not (Test-Path $f)) { exit 1 }
+    Add-Content -LiteralPath (Join-Path $mockDir 'calls.txt') -Value ($a -join '|')
+    Write-Output (Get-Content $f -Raw)
+    if (Test-Path (Join-Path $mockDir 'about_fail.txt')) { exit 1 }
+    exit 0
+}
 Add-Content -LiteralPath (Join-Path $mockDir 'calls.txt') -Value ($a -join '|')
 if ($a.Count -ge 2 -and $a[0] -eq 'auth' -and $a[1] -eq 'status') {
     $f = Join-Path $mockDir 'auth_exit.txt'
@@ -300,14 +308,50 @@ try {
     $r = Fire -HookPath $BaselineHook -Cwd $b1
     Check 'missing .github -> CI + dependabot findings' ($r.Out -match 'GITHUB BASELINE CHECK' -and $r.Out -match 'No CI workflow' -and $r.Out -match 'No \.github/dependabot\.yml' -and $r.Out -match 'npm at /' -and $r.Out -match 'BEFORE repair: global-github-automation-rules\.md FULL')
     Check 'CodeQL suggested for detected language' ($r.Out -match 'CodeQL')
-    Check 'CodeQL requirement follows actual public/private scope, never local filename' (
-        $r.Out -match 'Public CodeQL/Socket/Semgrep/CodeRabbit' -and $r.Out -match 'private Socket/Semgrep; keep existing' -and $r.Out -notmatch 'CodeQL optional|Optional CodeQL absent') $r.Out
+    $publicBots = 'Public: dependabot[bot], github-advanced-security[bot] (CodeQL), socket-security[bot], semgrep-code-kiarosama, coderabbitai[bot], Gitleaks workflow.'
+    $privateBots = 'Private: dependabot[bot], socket-security[bot], Gitleaks workflow; hosted Semgrep only on Sec12''s nine repos.'
+    Check 'verified bot expectations differ by visibility and exclude deploy apps' (
+        $r.Out.Contains($publicBots) -and $r.Out.Contains($privateBots) -and
+        $r.Out.Contains('vercel[bot] and cloudflare-workers-and-pages are deploy apps, not security coverage.')) $r.Out
     Check 'information-only tasks authorize no unrelated account actions' (
         $r.Out -match 'Info-only: no actions') $r.Out
     Check 'current-task expansion is explicitly prohibited' ($r.Out -match 'Owned dev/closure: standing scope; info-only: no actions') $r.Out
     Check 'the old unconditional "fix per the repository rules" wording is gone' ($r.Out -notmatch 'Fix per the repository rules:') $r.Out
     $r = Fire -HookPath $BaselineHook -Cwd $b1
     Check 'unchanged findings -> silent (cooldown)' ($r.Out -eq '')
+
+    $aboutFile = Join-Path $MockDir 'about.json'
+    $savedAboutSkip = $env:GITHUB_BASELINE_SKIP_GH
+    try {
+        foreach ($case in @(
+            @{ Name = 'nodescription'; Description = '  '; Website = 'expected'; Finding = 'empty description' },
+            @{ Name = 'wrongdomain'; Description = 'About this repo'; Website = 'https://example.org/'; Finding = 'Website must match' },
+            @{ Name = 'emptysite'; Description = 'About this repo'; Website = ''; Finding = 'Website must match' },
+            @{ Name = 'extrapath'; Description = 'About this repo'; Website = 'extra'; Finding = 'Website must match' },
+            @{ Name = 'valid'; Description = 'About this repo'; Website = 'case'; Finding = '' },
+            @{ Name = 'unauthenticated'; Description = ''; Website = ''; Finding = '' },
+            @{ Name = 'skipped'; Description = ''; Website = ''; Finding = '' }
+        )) {
+            Set-Mock
+            $aboutRepo = New-GitRepo ('about-' + $case.Name)
+            $slug = 'testowner/testrepo-about-' + $case.Name
+            $expected = 'https://github.com/' + $slug
+            $website = switch ($case.Website) { expected { $expected }; case { $expected.ToUpperInvariant() }; extra { $expected + '/issues' }; default { $case.Website } }
+            @{ description = $case.Description; homepageUrl = $website } | ConvertTo-Json | Set-Content -LiteralPath $aboutFile -Encoding utf8
+            if ($case.Name -eq 'unauthenticated') { Set-Content (Join-Path $MockDir 'about_fail.txt') '1' }
+            $env:GITHUB_BASELINE_SKIP_GH = if ($case.Name -eq 'skipped') { '1' } else { '0' }
+            $r = Fire -HookPath $BaselineHook -Cwd $aboutRepo
+            $emitGap = $case.Finding -ne ''
+            $edit = 'gh repo edit ' + $slug + ' --description "<text>" --homepage "' + $expected + '"'
+            $output = [string](($r.Out | ConvertFrom-Json).hookSpecificOutput.additionalContext)
+            $calls = @(Get-Content -LiteralPath (Join-Path $MockDir 'calls.txt') -ErrorAction SilentlyContinue)
+            Check ('GitHub About: ' + $case.Name) (
+                $r.Exit -eq 0 -and $r.Err -eq '' -and ($output.Contains('GitHub About:') -eq $emitGap) -and
+                (-not $emitGap -or ($output.Contains($case.Finding) -and $output.Contains($edit))) -and
+                (($calls -contains ('repo|view|' + $slug + '|--json|description,homepageUrl')) -eq ($case.Name -ne 'skipped'))) ($r.Out + $r.Err)
+        }
+    }
+    finally { $env:GITHUB_BASELINE_SKIP_GH = $savedAboutSkip; Set-Mock }
 
     # workflows exist, dependabot missing github-actions entry
     $b2 = New-GitRepo 'base2'

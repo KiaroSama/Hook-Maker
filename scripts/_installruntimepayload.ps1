@@ -52,6 +52,12 @@ function Add-CompanionRuntimeArtifacts {
     if ($FriendlyName -ceq 'Cloudflare-Deploy') {
         Assert-RuntimeSourcesAvailable -ToolRoot $ToolRoot -RelativePaths @('hooks/Cloudflare-Deploy/_acknowledgment.ps1')
     }
+    if ($FriendlyName -ceq 'Docs-Freshness-Check') {
+        Assert-RuntimeSourcesAvailable -ToolRoot $ToolRoot -RelativePaths @('hooks/Docs-Freshness-Check/_skillmanifests.ps1')
+    }
+    if ($FriendlyName -ceq 'Github-Baseline-Check') {
+        Assert-RuntimeSourcesAvailable -ToolRoot $ToolRoot -RelativePaths @('hooks/Github-Baseline-Check/_githubabout.ps1')
+    }
     if ($FriendlyName -ceq 'Cross-Project-.ai-Knowledge-Sync') {
         $syncRoot = 'hooks/Cross-Project-.ai-Knowledge-Sync/'
         Assert-RuntimeSourcesAvailable -ToolRoot $ToolRoot -RelativePaths @(

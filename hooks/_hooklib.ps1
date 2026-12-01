@@ -229,23 +229,23 @@ function Write-HookResult {
             if($effective-ne'block'){$Kind='advisory'}
         }
         $text=if($Reason-ne''){$Reason}else{$Message}
-        # Collapse RUNS of blank lines only. Leading indentation is content here -
-        # survivor rows, nested bullets and quoted commands all carry meaning in it.
-        $text=[regex]::Replace($text,'(\r?\n)(?:[ \t]*\r?\n)+',"`n")
-        # Rewrite ordinary prose only. A FIXED PROTOCOL MARKER (`DEEP DEBUG: BLOCKED`, which the workflow matches on) and a `.env:` config warning (which describes the SETTING's semantics, not this finding's) both survive verbatim.
-        if($Kind-in@('context','advisory')){$text=(([regex]::Split($text,'(?<=\n)'))|ForEach-Object{if($_-match'\.env: '){$_}else{[regex]::Replace([regex]::Replace([regex]::Replace($_,'(?i)\b(?<!DEEP DEBUG: )blocked\b','unverified'),'(?i)\b(?<!DEEP DEBUG: )blocking\b','advisory'),'(?i)\bUNKNOWN blocks\b','UNKNOWN; advisory')}})-join''}
+        # Collapse blank runs in prose without touching indentation or the two blank
+        # lines reserved on either side of a workflow verdict.
+        $text=([regex]::Split($text,'((?:\r?\n){3}# \*\*(?:DEEP DEBUG|FINAL CLOSURE): (?:COMPLETE|BLOCKED)\*\*(?:\r?\n){3})') | ForEach-Object { if ($_ -match '^(?:\r?\n){3}# \*\*') { $_ } else { [regex]::Replace($_,'(\r?\n)(?:[ \t]*\r?\n)+',"`n") } }) -join ''
+        # Keep verdict markers and .env warnings verbatim; rewrite ordinary prose only.
+        if($Kind-in@('context','advisory')){$text=(([regex]::Split($text,'(?<=\n)'))|ForEach-Object{if($_-match'\.env: '){$_}else{[regex]::Replace([regex]::Replace([regex]::Replace($_,'(?i)\b(?<!(?:DEEP DEBUG|FINAL CLOSURE): )blocked\b','unverified'),'(?i)\b(?<!(?:DEEP DEBUG|FINAL CLOSURE): )blocking\b','advisory'),'(?i)\bUNKNOWN blocks\b','UNKNOWN; advisory')}})-join''}
         if(-not$text.StartsWith($HookName+':',[StringComparison]::Ordinal)){$text=$HookName+': '+$(if($Kind-in@('context','advisory')){'Advisory. '}else{''})+$text}
         $Message=$text;$Reason=$text
         if([string]::IsNullOrWhiteSpace($FindingFingerprint)){$FindingFingerprint=Get-ShortHash $text}
-        $cwd=[string](Get-Field $HookInput cwd)
-        $identity=Get-DeliveryIdentity $HookInput
-        if($cwd-eq''-or$identity-eq''){return [pscustomobject]@{Emitted=$false;Shape='none';ExitCode=0;Degraded=$false;DegradedReason=''}}
-        try {
-        $claimPath=Join-Path (Join-Path $env:LOCALAPPDATA 'HookMaker/state') ('HookFinding-'+(Get-ShortHash (Normalize-Path $cwd).ToLowerInvariant())+'.json')
-        # Include fingerprint in the identity, so A->B->A cannot refund A's claim.
-        $claim=Invoke-DeliveryClaim -Path $claimPath -Identity ($identity+'|'+$HookName+'|'+$EventName+'|'+$FindingFingerprint) -Fingerprint $FindingFingerprint
-        if(-not$claim.Ok-or-not$claim.Admitted){return [pscustomobject]@{Emitted=$false;Shape='none';ExitCode=0;Degraded=$false;DegradedReason=''}}
-        } catch {return [pscustomobject]@{Emitted=$false;Shape='none';ExitCode=0;Degraded=$true;DegradedReason='state-unavailable'}}
+        # Claim by fingerprint (A->B->A cannot refund it), except for hard denies on every retry.
+        if ($Kind -ne 'deny' -or $Condition -notin @('skill-manifest-parity','bare-cargo-clean')) { try {
+            $cwd=[string](Get-Field $HookInput cwd)
+            $identity=Get-DeliveryIdentity $HookInput
+            if($cwd-eq''-or$identity-eq''){return [pscustomobject]@{Emitted=$false;Shape='none';ExitCode=0;Degraded=$false;DegradedReason=''}}
+            $claimPath=Join-Path (Join-Path $env:LOCALAPPDATA 'HookMaker/state') ('HookFinding-'+(Get-ShortHash (Normalize-Path $cwd).ToLowerInvariant())+'.json')
+            $claim=Invoke-DeliveryClaim -Path $claimPath -Identity ($identity+'|'+$HookName+'|'+$EventName+'|'+$FindingFingerprint) -Fingerprint $FindingFingerprint
+            if(-not$claim.Ok-or-not$claim.Admitted){return [pscustomobject]@{Emitted=$false;Shape='none';ExitCode=0;Degraded=$false;DegradedReason=''}}
+        } catch {return [pscustomobject]@{Emitted=$false;Shape='none';ExitCode=0;Degraded=$true;DegradedReason='state-unavailable'}} }
     }
     $emitted = $false
     $shape = 'none'
@@ -820,7 +820,7 @@ function Get-HookSuppressionIdentity {
 # 'required-workflow' (spec 036): a user-mandated chain/rules gate blocks once.
 $script:HookFindingSeverity = @{
     'secret-exposure'='block'; 'unsafe-delete'='block'; 'data-loss'='block'
-    'live-or-leaked-test-process'='block'; 'required-workflow'='block'; 'advisory'='advisory'; 'unknown'='silent'
+    'live-or-leaked-test-process'='block'; 'required-workflow'='block'; 'skill-manifest-parity'='block'; 'bare-cargo-clean'='block'; 'advisory'='advisory'; 'unknown'='silent'
 }
 function Get-HookFindingKind {
     param([string]$HookName,[string]$Condition='advisory')

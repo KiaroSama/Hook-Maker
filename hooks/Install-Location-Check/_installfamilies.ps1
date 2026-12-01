@@ -9,10 +9,9 @@
 #             read-only query that answers it (_physicalpath.ps1)
 #   ExtraTargets - further directories the same install writes (uv launchers)
 #   Advice  - replaces the ask-for-a-path text when the fix is already known
-# Recognition is conservative: a form not listed here returns nothing, and a
-# nested shell string (`pwsh -Command '...'`) is one token and never parsed.
-# The one exception is the CommandLine literal of Win32_Process.Create, which
-# is tokenized as data because no shell stands between it and the installer.
+# Recognition is conservative: unlisted forms and most shell strings are opaque.
+# Win32_Process.Create CommandLine and a single literal WSL shell command are
+# tokenized as data for installer and Cargo policy checks, respectively.
 
 function New-InstallFinding {
     param([string]$Family, [string]$Package, [string]$Target, $Query = $null, [string[]]$ExtraTargets = @(), [string]$Advice = $null)
@@ -373,11 +372,91 @@ function Get-InstallFindings {
     return @()
 }
 
-# Drive-independent PreToolUse shell warnings (V95 duplicate registration + mid-turn encoding).
+# Read only the selected Cargo config. Never launch WSL to probe it.
+function Get-CargoConfigWarnings {
+    param([bool]$Wsl, [string[]]$Tokens)
+    $path = [string]$env:INSTALL_LOCATION_CARGO_WIN_CONFIG
+    $expected = 'G:/Program Files/Rust/Rust Build Cache/windows'
+    if ($Wsl) {
+        $path = [string]$env:INSTALL_LOCATION_CARGO_WSL_CONFIG
+        $default = '/home/mobin/.cargo/config.toml'
+        $expected = '/home/mobin/.cache/rust-build-cache/linux'
+        if ($path -eq '' -and ([IO.File]::Exists($default) -or (($Tokens -join ' ') -match '(?:^|[\s="''])/home/mobin/\.cargo/config\.toml(?=$|[\s"''])'))) { $path = $default }
+    }
+    elseif ($path -eq '' -and [IO.Directory]::Exists('G:\Program Files\Rust\cargo')) { $path = 'G:\Program Files\Rust\cargo\config.toml' }
+    if ($path -eq '') { return }
+
+    $build = $false; $hasBuildDir = $false
+    $lines = @()
+    try {
+        $config = Get-Item -LiteralPath $path -ErrorAction Stop
+        if ($config.PSIsContainer -or $config.Length -gt 65536) { return }
+        $lines = [IO.File]::ReadAllLines($config.FullName, [Text.UTF8Encoding]::new($false, $true))
+    }
+    catch [Management.Automation.ItemNotFoundException] { }
+    catch [Management.Automation.DriveNotFoundException] { }
+    catch { return }
+    foreach ($line in $lines) {
+        if ($line -match '^\s*\[') { $build = ($line -match '^\s*\[\s*build\s*\]\s*(?:#.*)?$'); continue }
+        if ($build -and $line -match '^\s*build-dir\s*=\s*(["''])([^"'']+)\1\s*(?:#.*)?$' -and -not [string]::IsNullOrWhiteSpace($Matches[2])) {
+            $hasBuildDir = $true
+            if ($Wsl -and $Matches[2] -match '^/mnt/g(?:/|$)') {
+                [pscustomobject]@{ Key = 'cargo-wsl-mnt-g'; Message = 'WSL Cargo build-dir is on /mnt/g/. Use ' + $expected + '.' }
+            }
+        }
+        if ($Wsl -and $line -match '^\s*CARGO_HOME\s*=\s*(?:\{\s*value\s*=\s*)?["'']/mnt/g(?:/|["''])') {
+            [pscustomobject]@{ Key = 'cargo-wsl-mnt-g'; Message = 'WSL CARGO_HOME is on /mnt/g/. Use /home/mobin/.cargo.' }
+        }
+    }
+    if (-not $hasBuildDir) {
+        [pscustomobject]@{ Key = 'cargo-missing-build-dir'; Message = 'Cargo config ' + $path + ' needs [build] build-dir = "' + $expected + '".' }
+    }
+}
+
+function Get-CargoCacheWarnings {
+    param([string[]]$Tokens)
+    $idx = 0; $wsl = $false; $unwrapped = $false; $targetDir = $false; $onMount = @{}
+    for (; $idx -lt $Tokens.Count; $idx++) {
+        $arg = $Tokens[$idx]
+        $program = Get-ProgramName $arg
+        if ($program -eq 'wsl' -and -not $wsl) {
+            $wsl = $true
+            continue
+        }
+        if ($wsl -and $arg -in @('-d', '--distribution', '-u', '--user', '--cd')) { $idx++; continue }
+        if ($wsl -and $arg.StartsWith('-')) { continue }
+        if ($wsl -and -not $unwrapped -and $program -in @('bash', 'sh') -and ($idx + 2 -lt $Tokens.Count) -and $Tokens[$idx + 1] -match '^-[a-z]*c[a-z]*$') {
+            $unwrapped = $true
+            $Tokens = @(Split-CommandTokens -Text $Tokens[$idx + 2])
+            $idx = -1
+            continue
+        }
+        if ($program -in @('env', 'sudo', 'time', 'call', 'export', 'set', 'setx')) { continue }
+        if ($arg -match '^CARGO_TARGET_DIR=["'']?[^"''\s]' -or
+            ($idx -eq 0 -and $arg -match '^\$env:CARGO_TARGET_DIR\s*=' -and $arg -notmatch '=\s*(?:\$null|["'']{2})$') -or
+            ($idx -eq 0 -and $arg -eq '$env:CARGO_TARGET_DIR' -and $Tokens.Count -gt 2 -and $Tokens[1] -eq '=' -and $Tokens[2] -notin @('', '$null')) -or
+            ($idx -eq 1 -and $Tokens[0] -eq 'setx' -and $arg -eq 'CARGO_TARGET_DIR' -and $Tokens.Count -gt 2 -and $Tokens[2] -ne '')) { $targetDir = $true }
+        if ($wsl -and $arg -match '^(CARGO_HOME|CARGO_BUILD_BUILD_DIR)=["'']?/mnt/g(?:/|["'']?$)') { $onMount[$Matches[1]] = $true }
+        if ($arg -notmatch '^[A-Za-z_][A-Za-z0-9_]*=') { break }
+    }
+    $rust = $idx -lt $Tokens.Count -and (Get-ProgramName $Tokens[$idx]) -in @('cargo', 'rustc', 'rustup')
+    if ($targetDir -or ($rust -and -not [string]::IsNullOrWhiteSpace([string]$env:CARGO_TARGET_DIR))) {
+        [pscustomobject]@{ Key = 'cargo-target-dir-global'; Message = 'Remove global CARGO_TARGET_DIR; use [build] build-dir and keep project-local target/.' }
+    }
+    if ($wsl) {
+        if ($rust -and ($Tokens -join ' ') -match '(?:^|\s)--config(?:=|\s+)["'']?build\.build-dir\s*=\s*["'']?/mnt/g(?:/|["'']|$)') { $onMount['CARGO_BUILD_BUILD_DIR'] = $true }
+        if ($onMount.ContainsKey('CARGO_HOME')) { [pscustomobject]@{ Key = 'cargo-wsl-mnt-g'; Message = 'WSL CARGO_HOME is on /mnt/g/. Use /home/mobin/.cargo.' } }
+        if ($onMount.ContainsKey('CARGO_BUILD_BUILD_DIR')) { [pscustomobject]@{ Key = 'cargo-wsl-mnt-g'; Message = 'WSL Cargo build-dir is on /mnt/g/. Use /home/mobin/.cache/rust-build-cache/linux.' } }
+    }
+    if ($rust) { Get-CargoConfigWarnings -Wsl $wsl -Tokens $Tokens }
+}
+
+# Drive-independent PreToolUse shell warnings.
 function Get-SegmentPolicyWarnings {
     param([string[]]$Tokens)
     $raw = @($Tokens)
     if ($raw.Count -eq 0) { return @() }
+    Get-CargoCacheWarnings -Tokens $raw
     $inlineUtf8 = (@($raw | Where-Object { $_ -match '(?i)^PYTHONIOENCODING=[''"]?utf-?8[''"]?$' }).Count -gt 0)
     $clean = @($raw | Where-Object { $_ -ne '&' -and $_ -notmatch '^[A-Za-z_][A-Za-z0-9_]*=' })
     if ($clean.Count -eq 0) { return @() }
@@ -409,10 +488,12 @@ function Get-SegmentPolicyWarnings {
     if ($program -eq 'rea-video' -and -not $inlineUtf8 -and $env:PYTHONIOENCODING -notmatch '(?i)^utf-?8') {
         return @([pscustomobject]@{ Key = 'rea-video-utf8'; Message = 'REA-VIDEO: shell lacks PYTHONIOENCODING=utf-8; set it or restart.' })
     }
-    $relBuild = (($program -eq 'cargo') -and ($sub -in @('build', 'b')) -and (@($rest | Where-Object { $_ -in @('--release', '-r') }).Count -gt 0))
-    $exeCopy = (($program -in @('cp', 'copy', 'copy-item', 'move', 'mv')) -and (($clean -join ' ') -match '(?i)target[\\/]release[\\/][^ ]*\.exe'))
-    if ($relBuild -or $exeCopy) {
-        return @([pscustomobject]@{ Key = 'local-release-build'; Message = 'BUILD: GitHub Actions CI builds releases; keep ONE binary in <project>/bin/.' })
+    $cargoCompile = $program -eq 'cargo' -and $rest -notcontains '-h' -and $rest -notcontains '--help' -and
+        ($sub -in @('build', 'b', 'test', 't', 'check', 'c', 'clippy', 'bench', 'doc', 'run', 'r', 'rustc', 'rustdoc', 'fix', 'nextest', 'tarpaulin', 'llvm-cov', 'zigbuild', 'miri') -or
+         ($sub -in @('package', 'publish') -and $rest -notcontains '--no-verify'))
+    $exeCopy = $program -in @('cp', 'copy', 'copy-item', 'move', 'mv') -and ($clean -join ' ') -match '(?i)target[\\/](?:debug|release)[\\/][^ ]*\.exe'
+    if ($cargoCompile -or $exeCopy) {
+        return @([pscustomobject]@{ Key = 'local-release-build'; Message = 'BUILD: GitHub Actions CI for debug/release Cargo; keep ONE binary in <project>/bin/.' })
     }
     return @()
 }

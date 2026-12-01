@@ -4,8 +4,8 @@
 # detected ecosystem/directory (github-actions included when workflows exist),
 # and routes standing security posture through the current ownership/plan rules.
 #
-# It inspects the local project only (manifests, lockfiles, monorepo package
-# dirs, workflow files); no gh or network is needed. It reports concrete gaps
+# Automation checks use local manifests, lockfiles and workflows. A bounded
+# gh query checks About when available. The hook reports concrete gaps
 # and leaves the writing to the agent - it never copies a fixed template and
 # never overwrites existing automation. The response is scope-aware: ordinary
 # gaps are advisory, not authorization for unrelated actions. Standing owned-repo
@@ -134,12 +134,12 @@ if ($null -eq $repository) { Exit-WithBadgeNote }
 $repoSlug = $repository.Repository
 # Local inspection cannot establish remote ownership, visibility or service state.
 # Route current standing requirements without network, account or upload actions.
-$securityKey = 'security-v74|' + [string](Get-Field $hookInput 'session_id') + '|' + $repoSlug
+$securityKey = 'security-v104|' + [string](Get-Field $hookInput 'session_id') + '|' + $repoSlug
 $securityPath = Join-Path $env:LOCALAPPDATA ('HookMaker/state/GithubBaselineCheck-security-' + (Get-ShortHash $cwd.ToLowerInvariant()) + '.txt')
 $securitySeen = ''
 try { if (Test-Path -LiteralPath $securityPath -PathType Leaf) { $securitySeen = [IO.File]::ReadAllText($securityPath, [Text.Encoding]::UTF8) } } catch { }
 if ($securitySeen -cne $securityKey) {
-    $message = 'SECURITY: global-github-automation-rules.md Sec12 FULL first: owner/visibility/plan. Public CodeQL/Socket/Semgrep/CodeRabbit; private Socket/Semgrep; keep existing. Graph/alerts/malware/update PRs distinct. Latest run!=rate-limit/stale/skip. Dispose all bots; CodeRabbit uncovered head only; no duplicates/auto-merge. Free-first, financial consent, privacy. Info-only: no actions.'
+    $message = 'SECURITY: global-github-automation-rules.md Sec12 FULL first: owner/visibility/plan. Public: dependabot[bot], github-advanced-security[bot] (CodeQL), socket-security[bot], semgrep-code-kiarosama, coderabbitai[bot], Gitleaks workflow. Private: dependabot[bot], socket-security[bot], Gitleaks workflow; hosted Semgrep only on Sec12''s nine repos. vercel[bot] and cloudflare-workers-and-pages are deploy apps, not security coverage. Graph/alerts/malware/update PRs distinct. Latest run!=rate-limit/stale/skip. Dispose all bots; CodeRabbit uncovered head only; no duplicates/auto-merge. Free-first, financial consent, privacy. Info-only: no actions.'
     $badgeNote += "`n" + $message
     try { [void][IO.Directory]::CreateDirectory((Split-Path -Parent $securityPath)); [IO.File]::WriteAllText($securityPath, $securityKey, [Text.UTF8Encoding]::new($false)) } catch { }
 }
@@ -396,8 +396,9 @@ else {
     }
 }
 
-# Remote security setup/execution remains unknown; the scoped owner reminder
-# above applies even when this local automation baseline has no findings.
+# About is read-only and optional; bot setup and execution remain unverified.
+. (Join-Path $PSScriptRoot '_githubabout.ps1')
+if ($config['GITHUB_BASELINE_SKIP_GH'] -ne '1') { $findings += @(Get-GitHubAboutGap -Repository $repoSlug) }
 
 if ($findings.Count -eq 0) {
     Exit-WithBadgeNote
@@ -428,7 +429,7 @@ $scopeNote = if ($hasImmediateUnsafeRisk) {
 else {
     'Owned dev/closure: standing scope; info-only: no actions.'
 }
-$message = 'GITHUB BASELINE CHECK (' + $repoSlug + '): local gaps:' + "`n" +
+$message = 'GITHUB BASELINE CHECK (' + $repoSlug + '): gaps:' + "`n" +
     ($findings -join "`n") + "`n" +
     $scopeNote + ' BEFORE repair: global-github-automation-rules.md FULL; preserve existing.'
 if (-not [string]::IsNullOrWhiteSpace($badgeNote)) { $message += "`n`n" + $badgeNote }

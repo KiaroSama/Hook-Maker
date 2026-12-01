@@ -111,8 +111,8 @@
 #
 # ::DEEP-DEBUG SESSION GATE (E-05). When the ::deep-debug workflow is ACTIVE
 # for the current session, this hook's output additionally carries the exact
-# workflow verdict lines `DEEP DEBUG: COMPLETE` or `DEEP DEBUG: BLOCKED
-# (reason)`, judged ONLY from the fresh, scoped, fingerprinted evidence this
+# workflow headings `# **DEEP DEBUG: COMPLETE**` or `# **DEEP DEBUG: BLOCKED**`
+# (reason on its own line), judged ONLY from the fresh, scoped evidence this
 # hook already aggregates (guarded-run results, the incident-note ledger,
 # active/cleanup state). Free-form "done" text is never proof, and points with
 # no machine evidence here (the goal ledger receipt, workstream integration, code/
@@ -615,14 +615,16 @@ if ($script:DeepDebugActive) {
     if ($null -ne $result -and $resultIsCurrentEvidence -and $overall -eq 'ok') {
         if (Test-DdGateShouldReport ('complete|' + $stateFingerprint)) {
             $ddLines = New-Object System.Collections.Generic.List[string]
-            [void]$ddLines.Add('DEEP DEBUG: COMPLETE')
             [void]$ddLines.Add('Scope: fresh clean current observations; no active/leak/owed note/unresolved timeout/kill.')
+            [void]$ddLines.Add(''); [void]$ddLines.Add('')
+            [void]$ddLines.Add('# **DEEP DEBUG: COMPLETE**')
+            [void]$ddLines.Add(''); [void]$ddLines.Add('')
             [void]$ddLines.Add('Before full closure: WORKFLOWS.md Deep Debug FULL; other gates unverified here, done!=proof.')
             if ($timingRegressionLines.Count -gt 0) {
                 [void]$ddLines.Add('')
                 foreach ($trl in $timingRegressionLines) { [void]$ddLines.Add($trl) }
             }
-            Write-Finding -Blocking $false -Lines $ddLines.ToArray() -HasVerdict
+            Write-Finding -Blocking $false -Lines $ddLines.ToArray()
         }
     }
     elseif (Test-DdGateShouldReport ('staleorunproven|' + $stateFingerprint)) {

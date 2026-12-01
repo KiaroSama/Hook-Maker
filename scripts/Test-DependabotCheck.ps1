@@ -255,6 +255,10 @@ try {
     Set-Mock -PrJson $prJson
     $r = Fire -HookPath $DependabotHook -Cwd $repoB
     Check 'pending PRs -> context injected with count' ($r.Out -match 'DEPENDABOT CHECK' -and $r.Out -match '5 pending')
+    Check 'verified bot expectations differ by visibility and exclude deploy apps' (
+        $r.Out.Contains('public dependabot[bot], github-advanced-security[bot] (CodeQL), socket-security[bot], semgrep-code-kiarosama, coderabbitai[bot], Gitleaks workflow') -and
+        $r.Out.Contains('private dependabot[bot], socket-security[bot], Gitleaks workflow, hosted Semgrep only on Sec12''s nine repos') -and
+        $r.Out.Contains('vercel[bot] and cloudflare-workers-and-pages are deploy apps, not security coverage.')) $r.Out
     Check 'patch classified' ($r.Out -match '#11 .*\[patch')
     Check 'security prioritized + behind-base state' ($r.Out -match '#12 .*\[SECURITY' -and $r.Out -match 'behind base')
     Check 'major + merge conflict + failed check surfaced' ($r.Out -match '#13 .*\[MAJOR' -and $r.Out -match 'MERGE CONFLICT' -and $r.Out -match '1 FAILED')

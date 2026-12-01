@@ -246,7 +246,7 @@ Markdown هم حساب می‌شود (`graphify-markdown.md`): جدیدترین 
 
 قانون: `global-environment-rules.md` ← Install Locations. مفسری که در دستور با مسیر صریح آمده هرگز اجرا نمی‌شود: مقصد نصب از محل خودِ فایل به دست می‌آید (پوشه‌ی `Scripts` یک محیط مجازی، پیشوندِ آن حساب می‌شود؛ پیوندها روی مقصد دنبال می‌شوند)؛ فقط نام خالیِ برنامه پرس‌وجو می‌شود و مثل هر دستور کاربر از طریق PATH پیدا می‌شود. همچنین اگر `rust-anything setup` کلاد را هدف بگیرد (`--agent claude` یا بدون `--agent` که پلاگین `rust-anything@rust-anything` را تکراری می‌کند؛ `rust-anything doctor` مجاز و ساکت است) یا `rea-video` بدون `PYTHONIOENCODING=utf-8` اجرا شود، در هر نشست یک بار هشدار می‌دهد.
 
-**ساخت محلی.** ساخت سنگین یا release روی دستگاه ممنوع است: GitHub Actions CI تنها راه ساخت است، مگر این‌که همان تسک ساخت محلی را تأیید کند یا CI به‌خاطر صورت‌حساب یا سهمیه مسدود باشد. باینری نهایی فقط یک نسخهٔ اصلی در `<project>/bin/<binary>.exe` دارد (در POSIX: `<project>/bin/<binary>`)، بدون نسخهٔ تکراری، و همهٔ مسیرها، launcherها و تست‌ها به `bin/` وصل‌اند. برای انتظار از دیدبان بی‌صدای `jq` و `gh --jq` استفاده کنید.
+**ساخت محلی و کش مشترک Cargo.** کامپایل محلی Cargo (هم debug و هم release) ممنوع است، مگر این‌که همان تسک ساخت محلی را تأیید کند یا CI به‌خاطر صورت‌حساب یا سهمیه مسدود باشد؛ باینری نهایی فقط یک نسخهٔ اصلی در `<project>/bin/<binary>.exe` (در POSIX: `<project>/bin/<binary>`) دارد. این هوک همچنین تنظیم سراسری `CARGO_TARGET_DIR`، قرار گرفتن `build-dir` یا `CARGO_HOME` در WSL زیر `/mnt/g/`، و نبود `[build] build-dir` در `G:\Program Files\Rust\cargo\config.toml` (`G:/Program Files/Rust/Rust Build Cache/windows`) یا `/home/mobin/.cargo/config.toml` (`/home/mobin/.cache/rust-build-cache/linux`) را هشدار می‌دهد.
 
 ## `Cloudflare-Deploy`
 
@@ -308,7 +308,7 @@ Desktop هر دو مسیر `%LOCALAPPDATA%\Claude-3p\local-agent-mode-sessions\s
 
 An actual leading `::deep-research` receives bounded phase-specific routing through current research/connected-skill companions and catalogue records. Native slash, ordinary mentions and quoted/fenced/pasted examples do not activate the composite. Companion prose hints never replace structured provider/kind/client/path/version/hash identity. [Research and operation reminder contract](research-operation-reminders.md).
 
-**هماهنگ‌سازی V103.** فهرست اسکیل‌ها ۴۱ افزونهٔ فعال را پوشش می‌دهد و حالا `revayat-scientific@revayat-scientific-skill` نسخهٔ `2.2.3` هم در آن است (`revayat-scientific:revayat-scientific`، `translate-paper`، `revayat-scientific-qa`، `revayat-scientific-resume`). نسخه‌های به‌روز: `revayat-subtitle:revayat-subtitle-sync` `3.0.3`، `telegram-operator:bot-clone` `1.6.0` (۶ اسکیل)، `rust-anything` `5.0.1` (۲۴ ابزار)، `ffmpeg-skill` `4.20.2`، `hyperframes` `0.9.103`، `impeccable` `4.11.1`، `context-mode` `2.2.4`، `gpui-kit` `af829064d4d4`. کتابخانهٔ اسکیل‌های اضافه ۱٬۷۳۵ متن دارد.
+**هماهنگ‌سازی V104.** فهرست زنده ۴۳ افزونه را پوشش می‌دهد و دو افزونهٔ `numera-comic-colorizer@numera-comic-colorizer-skill` نسخهٔ `1.0.3` (`numera-comic-colorizer:numera-comic-colorizer`؛ دستورهای `colorize`، `qa`، `references`، `repair`، `resume`) و `numera-video-sub-finder@numera-video-sub-finder` نسخهٔ `0.8.0` (`numera-video-sub-finder:numera-video-sub-finder`؛ دستورهای `nvsf-doctor`، `nvsf-extract`، `nvsf-project`، `nvsf-queue`؛ CLI محلی `nvsf`، بدون MCP) اضافه شده‌اند. نسخه‌های به‌روز: `rust-anything` `5.0.2` (CLI `5.0.2`، ۲۴ ابزار)، `dioxus-ui` `0.9.0`، `ffmpeg-skill` `4.31.0`، `gpui-kit` `26f923893d62`، `hyperframes` `0.9.106`، `impeccable` `4.12.0`، `revayat-comic` `2.0.8`، `revayat-subtitle` `3.2.0` (`revayat-subtitle-sync`) و `graphify` `0.9.122`. کتابخانهٔ اسکیل‌های اضافه ۱٬۷۳۵ متن دارد.
 
 ## `Mcp-Usage-Check`
 
@@ -328,7 +328,7 @@ An actual leading `::deep-research` receives bounded phase-specific routing thro
 
 ‏⁧برای رابط Slint، از جمله فایل‌های `.slint`، هوک اسکیل `slint:slint` و هر دو کانکتور `slint-docs` (`search` و `fetch`) و `slint-preview` (`check_slint`) را پیشنهاد می‌کند. وقتی فایل `graphify-out/graph.json` وجود داشته باشد، پرسش‌های مربوط به مستندات، Markdown، spec، معماری سراسری یا اثر PR به `Graphify-mcp` هدایت می‌شوند (مگر آنکه محلی غیرفعال شده باشد). اگر اسکیل مربوط هنوز بارگذاری نشده باشد، `PreToolUse` پیش از فراخوانی `slint-docs` یا `slint-preview` اسکیل `slint:slint`، پیش از `Numera-Gen-mcp` اسکیل `numera-gen:numera-gen` و پیش از `rust-anything` گیت سخت‌گیر V102 (بارگذاری `/rust-anything:rust-anything`، MCP و اسکیل‌های همراه Rust و توقف در صورت خرابی میان بازنویسی) را یادآوری می‌کند. اگر یادآوری پیش‌تر نرسیده باشد، Stop می‌تواند آن را یک بار نشان دهد. هیچ‌کدام کار را مسدود نمی‌کند. غیرفعال‌کردن محلی `slint@slint` هر دو کانکتور `slint-docs` و `slint-preview` را خاموش می‌کند؛ غیرفعال‌کردن `Graphify-mcp` یا `Numera-Gen-mcp` هم مسیر و یادآوری همان کانکتور را خاموش می‌کند. الگوی `PreToolUse` در ثبت‌های تازهٔ Claude هر دو کانکتور Slint و `Numera-Gen-mcp` را پوشش می‌دهد. ثبت‌های قدیمی برای یادآوری میان‌کار به الگوی تازه نیاز دارند؛ یادآوری Stop به این الگو وابسته نیست.⁩
 
-**هماهنگ‌سازی V103.** نقشهٔ اتصال‌ها ۲۰ اتصال MCP فعال را پوشش می‌دهد (۱۳ سرور stdio سطح بالا و ۷ MCP افزونه‌ای)؛ اتصال بازنشستهٔ `Reddit` حذف شده است. `Scrapling-Server` (همراه `anthropic-skills:scrapling-official`) برای جست‌وجوی وب، دریافت و خزش و استخراج صفحه‌ها و جست‌وجوی انجمن‌ها و Reddit اولویت اول را دارد. `rust-anything` نسخهٔ `5.0.1` با ۲۴ ابزار است.
+**هماهنگ‌سازی V104.** نقشهٔ اتصال‌ها ۲۰ اتصال MCP فعال را پوشش می‌دهد (۱۳ سرور stdio سطح بالا و ۷ MCP افزونه‌ای)؛ اتصال بازنشستهٔ `Reddit` حذف شده است. `Scrapling-Server` (همراه `anthropic-skills:scrapling-official`) برای جست‌وجوی وب، دریافت و خزش و استخراج صفحه‌ها و جست‌وجوی انجمن‌ها و Reddit اولویت اول را دارد. `rust-anything` نسخهٔ `5.0.2` (CLI `5.0.2`، ۲۴ ابزار) و `Graphify-mcp` روی `graphify` `0.9.122` است.
 
 ## `Large-File-Check`
 
@@ -346,7 +346,7 @@ An actual leading `::deep-research` receives bounded phase-specific routing thro
 
 **زمان اجرا:** قبل از تسک (SessionStart).
 
-در ریپوی گیت‌هاب، PRهای باز از author تاییدشده‌ی `app/dependabot` را (با SHA دقیق، طبقه‌بندی، وضعیت merge/checks) گزارش می‌دهد تا قبل از کار نامرتبط بررسی شوند. فقط تشخیص؛ هرگز merge نمی‌کند
+در ریپوی گیت‌هاب، PRهای باز از author تاییدشده‌ی `app/dependabot` را (با SHA دقیق، طبقه‌بندی، وضعیت merge/checks) گزارش می‌دهد تا قبل از کار نامرتبط بررسی شوند. همچنین پوشش ربات‌های امنیتی تاییدشده را نام می‌برد (عمومی: `dependabot[bot]`، `github-advanced-security[bot]`، `socket-security[bot]`، `semgrep-code-kiarosama`، `coderabbitai[bot]` و workflow گیت‌لیکس؛ خصوصی: `dependabot[bot]`، `socket-security[bot]`، workflow گیت‌لیکس و Semgrep میزبانی‌شده فقط روی ۹ ریپوی انتخابی بخش ۱۲؛ اپ‌های استقرار `vercel[bot]` و `cloudflare-workers-and-pages` پوشش امنیتی نیستند). فقط تشخیص؛ هرگز merge نمی‌کند.
 
 ## `Ci-Status-Check`
 
@@ -432,7 +432,7 @@ schema ۳ به‌جای `candidates` تخت، آرایهٔ صریح `candidatePa
 
 **قالبِ نشان‌ها و ماتریسِ انتشار.** یادداشتِ نشان‌ها حالا ایرادهای قالب را هم نام می‌برد: نشانِ اجباریِ غایب با رنگِ رزروشده‌اش (language-version `8b5cf6`، platform `0891b2`، repo-size `ca8a04`)، نشانِ donations که آخر نیست، نشانی که URLش نه قالب سادهٔ flat-square (`/badge/<label>-<value>-<hex>`) است و نه نقطهٔ پویا و زندهٔ GitHub با `style=flat-square&color=<hex>`، دو نشان با یک رنگ، و نشانی که به تصویرِ خودش لینک شده. هر دو هوک `Github-Baseline-Check` و `Docs-Freshness-Check` نشان‌های زنده و همگام با تگ و بخش (پویا برای مخازن عمومی و همگام‌سازی خودکار بدون افشای مخزن خصوصی) و ترتیب پایانی اجباری `## Author` ← `## License` کوتاه ← `## Donate` (آخر) را یادآوری می‌کنند. workflowهای انتشار (نامِ فایل یا `name:` شاملِ release، یا push روی tag) با ماتریسِ پیش‌فرض مقایسه می‌شوند: هدف‌های ۳۲ بیتی، هدف‌های macOS و نبودِ arm64 برای Windows یا Linux کنارِ ساختِ x64 همان سیستم، برای هر مجموعه یافته در هر پروژه یک بار گفته می‌شوند. هر دو فقط توصیه‌اند، چون کاربر می‌تواند صریحاً macOS یا ۳۲ بیتی بخواهد.
 
-**Gitleaks و انتشار.** `if:` یا `paths:`ی که push را رد کند در `.github/workflows/gitleaks.yml` گزارش می‌شود. یادآوری: هر GitHub Release منتشرشدهٔ یک پروژهٔ کامپایل‌شده برای هر هدفِ ماتریس باینری یا آرشیو امضاشدهٔ آمادهٔ دانلود را پیوست می‌کند، به‌همراه `SHA256SUMS`، فایل‌های `.sig` و attestationها.
+**Gitleaks، بخش About، ربات‌ها و انتشار.** `if:` یا `paths:`ی که push را رد کند در `.github/workflows/gitleaks.yml` گزارش می‌شود. وقتی `gh` در دسترس باشد، `gh repo view <owner>/<repo> --json description,homepageUrl` بررسی می‌کند `description` خالی نباشد و `homepageUrl` دقیقاً `https://github.com/<owner>/<repo>` باشد و در صورت اختلاف دستور `gh repo edit` را پیشنهاد می‌دهد. راهنمای ربات‌ها پوشش تاییدشدهٔ عمومی (`dependabot[bot]`، `github-advanced-security[bot]`، `socket-security[bot]`، `semgrep-code-kiarosama`، `coderabbitai[bot]`، workflow گیت‌لیکس) و خصوصی (`dependabot[bot]`، `socket-security[bot]`، workflow گیت‌لیکس، Semgrep میزبانی‌شده فقط روی ۹ ریپوی انتخابی بخش ۱۲) را فهرست و اپ‌های استقرار (`vercel[bot]`، `cloudflare-workers-and-pages`) را جدا می‌کند. هر GitHub Release منتشرشدهٔ یک پروژهٔ کامپایل‌شده برای هر هدفِ ماتریس باینری یا آرشیو امضاشدهٔ آمادهٔ دانلود را همراه با `SHA256SUMS`، فایل‌های `.sig` و attestationها پیوست می‌کند.
 
 ## `Rules-Check`
 
@@ -448,7 +448,7 @@ session فقط‌خواندنی یا فقط‌مشورتی به‌جای بلا�
 
 ‏⁧اگر درخواست در `UserPromptSubmit` با `::deep-research` شروع شود، هوک به `CODEWORDS.md` و `global-research-workflows.md` ارجاع می‌دهد. این مسیر سقف مشخصی برای پژوهش دارد و می‌خواهد شواهد دست‌اول، شواهد مخالف و ادعاها ثبت شوند. درخواست تکراری پیام تازه‌ای نمی‌گیرد. هوک فرمان، مثال، مهارت یا کار دیگری را اجرا نمی‌کند.⁩
 
-**پروژه‌های ربات تلگرام.** دستور `/language` باید برای هر نقش ربات (مدیر، کاربر، زیرکاربر و ربات‌های هم‌خانواده) وجود داشته باشد. تعویض آن هم دستورهای slash با `setMyCommands` (`BotCommandScopeChat`) و هم منوها را بی‌درنگ به‌روز می‌کند و چیدمان و رفتار منو در همهٔ نقش‌ها یکسان می‌ماند. کانال‌های لاگ تلگرام فقط انگلیسی‌اند.
+**پروژه‌های ربات تلگرام و حکم پایانی.** دستور `/language` باید برای هر نقش ربات (مدیر، کاربر، زیرکاربر و ربات‌های هم‌خانواده) وجود داشته باشد، هم دستورهای slash با `setMyCommands` (`BotCommandScopeChat`) و هم منوها را بی‌درنگ با چیدمان یکسان در همهٔ نقش‌ها به‌روز کند، و کانال‌های لاگ تلگرام فقط انگلیسی بمانند. راهنمای `::deep-debug` و `::final-closure` حکم پایانی را به شکل تیتر سطح یکِ بولد `# **DEEP DEBUG: COMPLETE**` / `# **DEEP DEBUG: BLOCKED**` یا `# **FINAL CLOSURE: COMPLETE**` / `# **FINAL CLOSURE: BLOCKED**`، چپ‌به‌راست خالص بدون `RLM`/`RLI`/`PDI` و با دقیقاً دو خط خالی قبل و بعد الزامی می‌داند.
 
 ## `Secrets-Check`
 
@@ -550,7 +550,7 @@ baseline و وضعیت گزارش با کلید پروژه و هش شناسهٔ 
 
 بولت چهارم قاعدهٔ **ممنوعیت پروسهٔ تست یتیم** است: تست هرگز جدا و بدون ثبت pid و یک مالک کران‌دار شروع نمی‌شود، نوبت هرگز با اجرای زنده تمام نمی‌شود، انتظار قطع‌شده یعنی هیچ نتیجه‌ای؛ اول درخت کشته می‌شود؛ و جاروی بازماندگان پیش از پایان و پس از گزارش هر ساب‌ایجنت اجرا می‌شود. راهنما همچنین می‌گوید پاس سنگین **کجا** اجرا می‌شود: هر تستی که در GitHub CI قابل اجراست همان‌جا و روی کامیت push‌شده اجرا می‌شود، اجرای محلی در حد حلقهٔ سبک می‌ماند، suiteای که workflow پوشش نمی‌دهد با گسترش workflow حل می‌شود نه با اجرای محلی، و fallback محلی به یک کوئری زندهٔ `gh` و ثبت زمان‌دار در حافظهٔ پروژه نیاز دارد.
 
-**ساخت محلی.** ساخت سنگین یا release روی دستگاه ممنوع است: GitHub Actions CI تنها راه ساخت است، مگر این‌که همان تسک ساخت محلی را تأیید کند یا CI به‌خاطر صورت‌حساب یا سهمیه مسدود باشد. باینری نهایی فقط یک نسخهٔ اصلی در `<project>/bin/<binary>.exe` دارد (در POSIX: `<project>/bin/<binary>`)، بدون نسخهٔ تکراری، و همهٔ مسیرها، launcherها و تست‌ها به `bin/` وصل‌اند. برای انتظار از دیدبان بی‌صدای `jq` و `gh --jq` استفاده کنید.
+**ساخت محلی و پاک‌سازی Cargo.** کامپایل محلی Cargo (هم debug و هم release، شامل `cargo build`، `test`، `check`، `clippy`، `bench`، `doc`، `run` و هر ابزاری که در `target/` بنویسد؛ پس از رخداد `24.16 GB` در `target/`) ممنوع است، مگر این‌که همان تسک ساخت محلی را تأیید کند یا CI به‌خاطر صورت‌حساب یا سهمیه مسدود باشد؛ روی دستگاه فقط بررسی‌های بدون کش (`cargo fmt --check` و `git diff --check`) مجازند، `cargo clean` بدون دامنه ممنوع است (از `--workspace` یا `-p <package>` همراه با `--dry-run` استفاده کنید)، باینری نهایی فقط یک نسخهٔ اصلی در `<project>/bin/<binary>.exe` (در POSIX: `<project>/bin/<binary>`) دارد و انتظار CI با دیدبان بی‌صدای `jq` و `gh --jq` انجام می‌شود.
 
 ## `Test-Run-Guard`
 
@@ -597,7 +597,7 @@ See [test-hook identity and recovery](TEST-HOOK-RECOVERY.md) for explicit user a
 
 **توقف رانرهای CI.** در PreToolUse دستوری که runnerهای CI را با نام یا wildcard متوقف می‌کند - `taskkill /IM Runner.Listener.exe`، `Stop-Process -Name Runner*`، `Get-Process Runner* | Stop-Process`، `pkill`/`killall` با `Runner.Listener`، `Runner.Worker` یا `run.sh` (پشت `wsl.exe -e`/`--` هم)، `Stop-Service`/`Restart-Service`/`sc.exe stop` با `actions.runner.*`، `systemctl stop 'actions.runner.*'` - رد می‌شود و به‌جایش دستور توقفِ فقط runnerِ همین پروژه داده می‌شود (پروسه‌های `.ci-runner-win`ش، یا در WSL تطبیق با مسیر دقیق رانر پروژه)، چون توقف با نام، runnerِ بقیه‌ی پروژه‌ها و jobشان را هم متوقف می‌کند. توقف با pid و نام دقیق سرویسِ همین پروژه آزاد است؛ `wsl --shutdown`/`--terminate` فقط هشدار می‌گیرد و رد نمی‌شود؛ رشته‌ی نقل‌قول‌شده‌ای که فقط نام runner را دارد داده است.
 
-**ساخت محلی.** ساخت سنگین یا release روی دستگاه ممنوع است: GitHub Actions CI تنها راه ساخت است، مگر این‌که همان تسک ساخت محلی را تأیید کند یا CI به‌خاطر صورت‌حساب یا سهمیه مسدود باشد. باینری نهایی فقط یک نسخهٔ اصلی در `<project>/bin/<binary>.exe` دارد (در POSIX: `<project>/bin/<binary>`)، بدون نسخهٔ تکراری، و همهٔ مسیرها، launcherها و تست‌ها به `bin/` وصل‌اند. برای انتظار از دیدبان بی‌صدای `jq` و `gh --jq` استفاده کنید.
+**منع کامپایل محلی Rust و `cargo clean` بدون دامنه.** کامپایل محلی Cargo (هم debug و هم release: `cargo build`، `test`، `check`، `clippy` شامل `--all-targets`، `bench`، `doc`، `run` و هر ابزاری که در `target/` بنویسد، با اشاره به رخداد `24.16 GB`) را مسدود می‌کند، مگر با تأیید صریح همان تسک یا مسدودیت تأییدشدهٔ صورت‌حساب/سهمیهٔ CI برای همان ریپو؛ `cargo fmt --check` و `git diff --check` مجازند. `cargo clean` بدون دامنه را به‌طور بی‌قیدوشرط (حتی در تکرار یا با مجوز ساخت) مسدود می‌کند چون کش مشترک همهٔ پروژه‌ها را پاک می‌کند، و شکل‌های دامنه‌دار (`--workspace`، `-p`/`--package`، `--doc`، `--release`، `--profile`) و `--dry-run` را مجاز می‌داند. باینری نهایی فقط یک نسخه در `<project>/bin/<binary>.exe` دارد.
 
 ## `Test-Completion-Check`
 
@@ -666,7 +666,7 @@ See [test-hook identity and recovery](TEST-HOOK-RECOVERY.md) for explicit user a
 
 fixture منفیِ رانر همچنان نتیجهٔ شکست‌خوردهٔ فرزند است، نه معافیت عمومی برای exit code. سوئیت Guard، شواهد داخلی را ایزوله و محیط والد را برمی‌گرداند؛ رسید قدیمیِ واردشده به دفتر واقعی فقط با اعتبارسنجی و ارتباط ممیزی‌شدهٔ صریح رفع می‌شود، نه حذف یا بازنویسی SUCCESS. [بازیابی fixture](TEST-HOOK-RECOVERY.md#expected-negative-test-fixtures).
 
-**ساخت محلی.** ساخت سنگین یا release روی دستگاه ممنوع است: GitHub Actions CI تنها راه ساخت است، مگر این‌که همان تسک ساخت محلی را تأیید کند یا CI به‌خاطر صورت‌حساب یا سهمیه مسدود باشد. باینری نهایی فقط یک نسخهٔ اصلی در `<project>/bin/<binary>.exe` دارد (در POSIX: `<project>/bin/<binary>`)، بدون نسخهٔ تکراری، و همهٔ مسیرها، launcherها و تست‌ها به `bin/` وصل‌اند. برای انتظار از دیدبان بی‌صدای `jq` و `gh --jq` استفاده کنید.
+**قالب حکم پایانی و ساخت محلی.** حکم‌های جریان کار با قالب تیتر سطح یکِ بولد (`# **DEEP DEBUG: COMPLETE**`، `# **DEEP DEBUG: BLOCKED**`، `# **FINAL CLOSURE: COMPLETE**`، `# **FINAL CLOSURE: BLOCKED**`)، چپ‌به‌راست خالص بدون `RLM`/`RLI`/`PDI` و با دو خط خالی قبل و بعد منتشر و تشخیص داده می‌شوند؛ تشخیص حکم پیش از تطبیق، `# ` ابتدایی و `**` دو طرف را حذف می‌کند. ساخت‌های سنگین و release فقط روی GitHub Actions CI اجرا می‌شوند (باینری یکتا در `<project>/bin/<binary>.exe` و دیدبان بی‌صدای `jq` و `gh --jq`).
 
 ## حذف کامل نصب یک پروژه
 
@@ -706,4 +706,4 @@ batch گیت با آداپتور کامپایل‌شدهٔ.NET، بافر ثاب
 
 رسید به کار، عامل و پاسخ جاری وابسته است؛ هر اجرای هم‌زمان شناسهٔ تکمیل اختصاصی دارد. دریافت تأیید معتبر بعدی می‌تواند همان مشاهدهٔ نامشخص را بدون انتشار جمع‌بندی دوباره نهایی کند. شناسایی فایل‌های استاندارد، اثبات پوشش تمام افزونه‌ها یا کنترل مسیر نمایش کلاینت نیست. جزئیات در [گزارش فنی](audits/2026-09-30-receipt-isolation.md) است.
 
-**انتشارها.** هر GitHub Release منتشرشدهٔ یک پروژهٔ کامپایل‌شده برای هر هدف ماتریس، باینری یا آرشیو امضاشدهٔ آمادهٔ دانلود را همراه با `SHA256SUMS`، فایل‌های `.sig` و attestationها پیوست می‌کند.
+**مانیفست‌های افزونهٔ اسکیل و انتشارها.** در ریپویی که `skills/*/SKILL.md` یا `SKILL.md` ریشه دارد، `PreToolUse` دستورهای `git push` و ایجاد برچسب با `git tag` را (با آزاد گذاشتن حالت‌های فقط‌خواندنی/حذف) تا زمانی مسدود می‌کند که هر ۶ مانیفست (`.claude-plugin/plugin.json`، `.claude-plugin/marketplace.json`، `.cursor-plugin/plugin.json`، `.codex-plugin/plugin.json`، `.antigravity-plugin/plugin.json`، `.agents/plugins/marketplace.json`) موجود و فیلد `version` آن‌ها (و در صورت وجود `Cargo.toml` و `package.json`) هم‌خوان باشد؛ همچنین اجرای `claude plugin validate .` و درس شکست نصب `Revayat-Comic-Skill` به‌خاطر نبود `.claude-plugin/marketplace.json` را یادآوری می‌کند. هر GitHub Release منتشرشدهٔ یک پروژهٔ کامپایل‌شده برای هر هدف ماتریس، باینری یا آرشیو امضاشدهٔ آمادهٔ دانلود را همراه با `SHA256SUMS`، فایل‌های `.sig` و attestationها پیوست می‌کند.

@@ -66,10 +66,41 @@ foreach ($name in @('ChocolateyInstall', 'SCOOP', 'SCOOP_GLOBAL', 'npm_config_pr
         'UV_TOOL_BIN_DIR', 'UV_PYTHON_BIN_DIR', 'XDG_BIN_HOME', 'XDG_DATA_HOME', 'PYTHONUSERBASE', 'PIP_TARGET', 'PIP_PREFIX')) { $familyEnv[$name] = $null }
 $familyEnv['USERPROFILE'] = 'C:\Users\u'; $familyEnv['LOCALAPPDATA'] = 'C:\Users\u\AppData\Local'; $familyEnv['APPDATA'] = 'C:\Users\u\AppData\Roaming'
 $familyEnv['ProgramFiles'] = 'C:\Program Files'; $familyEnv['ProgramData'] = 'C:\ProgramData'
+$cargoWinConfig = Join-Path $Work 'cargo-win.toml'; $cargoWslConfig = Join-Path $Work 'cargo-wsl.toml'
+$cargoWinDir = 'G:/Program Files/Rust/Rust Build Cache/windows'
+$cargoWslDir = '/home/mobin/.cache/rust-build-cache/linux'
+[IO.File]::WriteAllText($cargoWinConfig, "[build]`nbuild-dir = `"$cargoWinDir`"`n")
+[IO.File]::WriteAllText($cargoWslConfig, "[build]`nbuild-dir = '$cargoWslDir' # native Linux`n")
+$familyEnv['INSTALL_LOCATION_CARGO_WIN_CONFIG'] = $cargoWinConfig
+$familyEnv['INSTALL_LOCATION_CARGO_WSL_CONFIG'] = $cargoWslConfig
+$familyEnv['CARGO_TARGET_DIR'] = $null
 $savedFamilyEnv = @{}
 foreach ($name in $familyEnv.Keys) { $savedFamilyEnv[$name] = [Environment]::GetEnvironmentVariable($name); [Environment]::SetEnvironmentVariable($name, $familyEnv[$name]) }
 
 try {
+    Write-Host '--- V104 shared Cargo cache ---' -ForegroundColor Cyan
+    foreach ($command in @('CARGO_TARGET_DIR=other cargo tree', '$env:CARGO_TARGET_DIR = "C:\cache"; cargo tree', 'setx CARGO_TARGET_DIR C:\cache', 'export CARGO_TARGET_DIR="/tmp/other"', 'set CARGO_TARGET_DIR=C:\cache')) {
+        Check ('V104 flags global CARGO_TARGET_DIR: ' + $command) ((Get-Advice $command) -match 'CARGO_TARGET_DIR')
+    }
+    foreach ($command in @('cargo fmt --check', 'rustc --version', 'rustup show', 'wsl -d Ubuntu -- cargo tree')) {
+        Check ('V104 configured Cargo path is quiet: ' + $command) (@(Get-Advice $command).Count -eq 0)
+        Check ('V104 inherited target override: ' + $command) ((Get-Advice $command -Env @{ CARGO_TARGET_DIR = 'other' }) -match 'CARGO_TARGET_DIR')
+    }
+    Check 'V104 unrelated command ignores inherited Cargo settings' (@(Get-Advice 'git status' -Env @{ CARGO_TARGET_DIR = 'other' }).Count -eq 0)
+    foreach ($command in @('wsl -d Ubuntu -- CARGO_HOME=/mnt/g/Rust cargo tree', 'wsl -- env CARGO_BUILD_BUILD_DIR=/mnt/g/cache cargo tree', 'wsl -- bash -lc "CARGO_HOME=/mnt/g/Rust cargo tree"', 'wsl -- cargo --config "build.build-dir=''/mnt/g/cache''" tree')) {
+        Check ('V104 WSL command flags NTFS path: ' + $command) ((Get-Advice $command) -match '/mnt/g/')
+    }
+    [IO.File]::WriteAllText($cargoWslConfig, "[build]`nbuild-dir = '/mnt/g/cache'`n[env]`nCARGO_HOME = { value = '/mnt/g/cargo', force = true }`n")
+    $cargoAdvice = (Get-Advice 'wsl -- cargo tree') -join ' '
+    Check 'V104 WSL TOML flags NTFS cache and CARGO_HOME' ($cargoAdvice -match '/mnt/g/' -and $cargoAdvice -match 'CARGO_HOME' -and $cargoAdvice -match 'build-dir') $cargoAdvice
+    [IO.File]::WriteAllText($cargoWslConfig, '[build]')
+    Check 'V104 WSL finds missing [build] build-dir' ((Get-Advice 'wsl -- cargo tree') -match [regex]::Escape($cargoWslDir))
+    [IO.File]::WriteAllText($cargoWinConfig, "[build]`n# build-dir = 'ignored'`n[env]`nbuild-dir = 'not a build key'`n")
+    Check 'V104 Windows ignores commented or misplaced build-dir' ((Get-Advice 'rustup show') -match [regex]::Escape($cargoWinDir))
+    [IO.File]::Delete($cargoWinConfig)
+    Check 'V104 missing explicitly selected Windows config still warns' ((Get-Advice 'cargo tree') -match [regex]::Escape($cargoWinDir))
+    [IO.File]::WriteAllText($cargoWinConfig, "[build]`nbuild-dir = `"$cargoWinDir`"`n")
+
     # =====================================================================
     Write-Host '--- every family fires when its target resolves to C: ---' -ForegroundColor Cyan
     $cases = @(
@@ -256,7 +287,8 @@ try {
     function Invoke-LocationHook {
         param([hashtable]$Payload, [string]$Client, [string]$Exe = 'pwsh')
         $json = ($Payload | ConvertTo-Json -Depth 8 -Compress)
-        $saved = @{ LOCALAPPDATA = $env:LOCALAPPDATA; CLAUDE_PROJECT_DIR = $env:CLAUDE_PROJECT_DIR; HOOKMAKER_CLIENT = $env:HOOKMAKER_CLIENT; OLLAMA_MODELS = $env:OLLAMA_MODELS; SystemDrive = $env:SystemDrive }
+        $saved = @{ LOCALAPPDATA = $env:LOCALAPPDATA; CLAUDE_PROJECT_DIR = $env:CLAUDE_PROJECT_DIR; HOOKMAKER_CLIENT = $env:HOOKMAKER_CLIENT; OLLAMA_MODELS = $env:OLLAMA_MODELS; SystemDrive = $env:SystemDrive; INSTALL_LOCATION_CARGO_WIN_CONFIG = $env:INSTALL_LOCATION_CARGO_WIN_CONFIG; INSTALL_LOCATION_CARGO_WSL_CONFIG = $env:INSTALL_LOCATION_CARGO_WSL_CONFIG; CARGO_TARGET_DIR = $env:CARGO_TARGET_DIR }
+        $env:INSTALL_LOCATION_CARGO_WIN_CONFIG = $cargoWinConfig; $env:INSTALL_LOCATION_CARGO_WSL_CONFIG = $cargoWslConfig; $env:CARGO_TARGET_DIR = $null
         $env:LOCALAPPDATA = $FakeLocalAppData; $env:HOOKMAKER_CLIENT = $Client
         # A target on the real system drive whatever it is called on this runner.
         $env:OLLAMA_MODELS = Join-Path $Work 'ollama models'; $env:SystemDrive = $Work.Substring(0, 2)
@@ -296,11 +328,11 @@ try {
     $raCodexOnly = Invoke-LocationHook -Client 'claude' -Payload @{ hook_event_name = 'PreToolUse'; cwd = $Project; session_id = 'ra-codex'; tool_name = 'Bash'; tool_input = @{ command = 'rust-anything setup --agent codex' } }
     Check 'V95 1c: rust-anything setup --agent codex stays silent' ($raCodexOnly.Exit -eq 0 -and $raCodexOnly.Out.Trim() -eq '') $raCodexOnly.Out
     $relBuild = Invoke-LocationHook -Client 'claude' -Payload @{ hook_event_name = 'PreToolUse'; cwd = $Project; session_id = 'v103-rel'; tool_name = 'Bash'; tool_input = @{ command = 'cargo build --release' } }
-    Check 'V103: cargo build --release advises GitHub Actions CI and one <project>/bin/ binary' ($relBuild.Exit -eq 0 -and $relBuild.Out -match 'GitHub Actions CI builds releases' -and $relBuild.Out -match '<project>/bin/') $relBuild.Out
+    Check 'V103: cargo build --release advises GitHub Actions CI and one <project>/bin/ binary' ($relBuild.Exit -eq 0 -and $relBuild.Out -match 'GitHub Actions CI' -and $relBuild.Out -match '<project>/bin/') $relBuild.Out
     $relCopy = Invoke-LocationHook -Client 'claude' -Payload @{ hook_event_name = 'PreToolUse'; cwd = $Project; session_id = 'v103-cp'; tool_name = 'Bash'; tool_input = @{ command = 'cp target/release/app.exe dist/app.exe' } }
     Check 'V103: copying a target/release .exe advises the single bin/ binary' ($relCopy.Exit -eq 0 -and $relCopy.Out -match 'ONE binary in <project>/bin/') $relCopy.Out
-    $cargoCheck = Invoke-LocationHook -Client 'claude' -Payload @{ hook_event_name = 'PreToolUse'; cwd = $Project; session_id = 'v103-chk'; tool_name = 'Bash'; tool_input = @{ command = 'cargo check' } }
-    Check 'V103: cargo check stays silent' ($cargoCheck.Exit -eq 0 -and $cargoCheck.Out.Trim() -eq '') $cargoCheck.Out
+    $cargoCheck = Invoke-LocationHook -Client 'claude' -Payload @{ hook_event_name = 'PreToolUse'; cwd = $Project; session_id = 'v104-chk'; tool_name = 'Bash'; tool_input = @{ command = 'cargo check' } }
+    Check 'V104: debug Cargo advisories name GitHub Actions and the single binary' ($cargoCheck.Exit -eq 0 -and $cargoCheck.Out -match 'GitHub Actions' -and $cargoCheck.Out -match '<project>/bin/') $cargoCheck.Out
     foreach ($file in @(Get-ChildItem -LiteralPath (Split-Path -Parent $Hook) -Filter '*.ps1') +@(Get-Item (Join-Path $HooksRoot '_commandtokens.ps1'))) {
         $bytes = [IO.File]::ReadAllBytes($file.FullName)
         Check ('shipped source is pure ASCII: ' + $file.Name) (@($bytes | Where-Object { $_ -gt 127 }).Count -eq 0)

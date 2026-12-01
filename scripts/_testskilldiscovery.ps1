@@ -35,29 +35,57 @@ function Invoke-SkillSurfaceRegression {
         $discovery.PluginsFile=$pluginsFile
         $answer=Invoke-SkillDiscovery $discovery
         Check 'manifest namespace is not replaced by registration alias' (@($answer.Skills |Where-Object {$_.Invocation -eq 'actual-namespace:published'}).Count -eq 1 -and @($answer.Skills |Where-Object {$_.Invocation -eq 'legacy-alias:published'}).Count -eq 0)
-        # V103 plugin set: dynamic discovery of new/updated plugin skills (skills only; commands are not skills).
-        $v103 = @(@('revayat-scientific','revayat-scientific-skill','2.2.3','revayat-scientific'), @('revayat-subtitle','revayat-subtitle-skill','3.0.3','revayat-subtitle-sync'), @('telegram-operator','telegram-operator','1.6.0','bot-clone'), @('rust-anything','rust-anything','5.0.1','rust-anything'))
-        $v103Plugins = @{}
-        foreach ($v in $v103) {
-            $vRoot = Join-Path $Work ('surface-v103-' + $v[0])
+        # Only these V104 records need real local skill files; the remaining slots are metadata-only.
+        $v104 = @(
+            @('revayat-scientific','revayat-scientific-skill','2.2.3','revayat-scientific'),
+            @('revayat-subtitle','revayat-subtitle-marketplace','3.2.0','revayat-subtitle-sync'),
+            @('telegram-operator','telegram-operator','1.6.0','bot-clone'),
+            @('rust-anything','rust-anything','5.0.2','rust-anything'),
+            @('dioxus-ui','dioxuspress','0.9.0','dioxus-ui'),
+            @('ffmpeg-skill','ffmpeg-skill','4.31.0','ffmpeg-skill'),
+            @('gpui-kit','gpui-kit','26f923893d62','gpui-kit'),
+            @('hyperframes','hyperframes','0.9.106','hyperframes'),
+            @('impeccable','impeccable','4.12.0','impeccable'),
+            @('revayat-comic','revayat-comic-skill','2.0.8','revayat-comic'),
+            @('numera-comic-colorizer','numera-comic-colorizer-skill','1.0.3','numera-comic-colorizer'),
+            @('numera-video-sub-finder','numera-video-sub-finder','0.8.0','numera-video-sub-finder')
+        )
+        $v104Plugins = @{}
+        foreach ($n in 1..31) {
+            $v104Plugins["fixture-$n@fixture"] = @(@{scope='project';projectPath=(Join-Path $Work 'other-project');version='1.0.0'})
+        }
+        foreach ($v in $v104) {
+            $vRoot = Join-Path $Work ('surface-v104-' + $v[0])
             [void][IO.Directory]::CreateDirectory((Join-Path $vRoot ('skills/' + $v[3])))
             [void][IO.Directory]::CreateDirectory((Join-Path $vRoot '.claude-plugin'))
             Write-Utf8 (Join-Path $vRoot ('skills/' + $v[3] + '/SKILL.md')) ("---`nname: " + $v[3] + "`ndescription: fixture " + $v[3] + "`n---`nbody")
             Write-Utf8 (Join-Path $vRoot '.claude-plugin/plugin.json') ('{"name":"' + $v[0] + '"}')
-            $v103Plugins[$v[0] + '@' + $v[1]] = @(@{scope='user';installPath=$vRoot;version=$v[2];lastUpdated='2026-11-27T00:00:00Z'})
+            $v104Plugins[$v[0] + '@' + $v[1]] = @(@{scope='user';installPath=$vRoot;version=$v[2];lastUpdated='2026-11-29T00:00:00Z'})
         }
-        foreach ($cmd in @('translate-paper','revayat-scientific-qa','revayat-scientific-resume')) {
-            [void][IO.Directory]::CreateDirectory((Join-Path $Work 'surface-v103-revayat-scientific/commands'))
-            Write-Utf8 (Join-Path $Work ('surface-v103-revayat-scientific/commands/' + $cmd + '.md')) ("---`ndescription: fixture " + $cmd + "`n---`nbody")
+        $commandFiles = @{
+            'revayat-scientific' = @('translate-paper','revayat-scientific-qa','revayat-scientific-resume')
+            'numera-comic-colorizer' = @('colorize','qa','references','repair','resume')
+            'numera-video-sub-finder' = @('nvsf-doctor','nvsf-extract','nvsf-project','nvsf-queue')
         }
-        $v103File = Join-Path $Work 'surface-v103-installed.json'
-        Write-Utf8 $v103File (@{plugins=$v103Plugins} | ConvertTo-Json -Depth 6)
-        $discovery.PluginsFile = $v103File
+        foreach ($pluginName in $commandFiles.Keys) {
+            $commandsDir = Join-Path $Work ('surface-v104-' + $pluginName + '/commands')
+            [void][IO.Directory]::CreateDirectory($commandsDir)
+            foreach ($cmd in $commandFiles[$pluginName]) {
+                Write-Utf8 (Join-Path $commandsDir ($cmd + '.md')) ("---`ndescription: fixture " + $cmd + "`n---`nbody")
+            }
+        }
+        $v104File = Join-Path $Work 'surface-v104-installed.json'
+        Write-Utf8 $v104File (@{plugins=$v104Plugins} | ConvertTo-Json -Depth 6)
+        $discovery.PluginsFile = $v104File
         $answer = Invoke-SkillDiscovery $discovery
-        foreach ($inv in @('revayat-scientific:revayat-scientific','revayat-subtitle:revayat-subtitle-sync','telegram-operator:bot-clone','rust-anything:rust-anything')) {
-            Check ('V103 plugin skill discovered: ' + $inv) (@($answer.Skills | Where-Object {$_.Invocation -eq $inv}).Count -eq 1)
+        $pluginSkills = @($answer.Skills | Where-Object {$_.Source -eq 'claude-plugin'})
+        Check 'V104 discovers 43 registered keys but only in-scope skills; command files stay out' (
+            $answer.InstallKnown -and $answer.InstallKeys.Count -eq 43 -and $pluginSkills.Count -eq $v104.Count)
+        foreach ($v in $v104) {
+            $inv = $v[0] + ':' + $v[3]; $pluginKey = $v[0] + '@' + $v[1]
+            Check ('V104 discovers installed skill/version: ' + $inv + ' ' + $v[2]) (
+                @($pluginSkills | Where-Object {$_.Invocation -ceq $inv -and $_.InstallationKey -ceq $pluginKey -and $_.Version -ceq $v[2] -and $_.Status -eq 'enabled'}).Count -eq 1)
         }
-        Check 'V103 plugin commands are not discovered as skills' (@($answer.Skills | Where-Object {$_.Invocation -match 'translate-paper|revayat-scientific-qa|revayat-scientific-resume'}).Count -eq 0)
         $discovery.PluginsFile = $pluginsFile
         $stamp = Get-SkillSourceStamp $discovery
         Write-Utf8 (Join-Path $newRoot 'owner/session/manifest.json') '{"skills":[{"name":"translate-programming-language","enabled":false}]}'

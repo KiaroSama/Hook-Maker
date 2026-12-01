@@ -261,14 +261,15 @@ $script:DirectTestPrograms = @(
 )
 
 # Programs that are a test run ONLY with the right subcommand. This is what
-# keeps `npm run build`, `cargo build` and `go vet` silent.
+# keeps `npm run build` and `go vet` silent. The separate local-build gate
+# runs first; approved Cargo tests still need the normal test guidance.
 $script:SubcommandTestPrograms = @{
     'npm'     = @('test', 't')
     'pnpm'    = @('test')
     'yarn'    = @('test')
     'bun'     = @('test')
     'dotnet'  = @('test')
-    'cargo'   = @('test', 'nextest')
+    'cargo'   = @('test', 't', 'nextest')
     'go'      = @('test')
     'mvn'     = @('test')
     'gradle'  = @('test')

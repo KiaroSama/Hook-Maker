@@ -153,6 +153,14 @@ if ($tokens.Count -gt 0 -or $isRustTargetPort -or $isNonRustCodePort) {
             if ($isRustTargetPort -or (-not $isNonRustCodePort -and $promptForMatching -notmatch '(?i)\bprogramming[- ]language\b')) { continue }
             $s = [math]::Max(10, (Get-SkillMatchScore -Leaf $p.Leaf -Name $p.Name -Description $p.Description))
         }
+        elseif ($p.Invocation -eq 'numera-comic-colorizer:numera-comic-colorizer' -and
+                $promptForMatching -match '(?i)\bcolori[sz]\w*\b[^\r\n]{0,80}\b(?:comics?|manga|manhwa|manhua)\b|\b(?:comics?|manga|manhwa|manhua)\b[^\r\n]{0,80}\bcolori[sz]\w*\b') {
+            $s = 12
+        }
+        elseif ($p.Invocation -eq 'numera-video-sub-finder:numera-video-sub-finder' -and
+                $promptForMatching -match '(?i)\b(?:burn(?:ed|t)[ -]in|hard[- ]?coded|hard)[ -]+(?:video[ -]+)?subtitles?\b|\bnvsf(?:-(?:doctor|extract|project|queue))?\b') {
+            $s = 12
+        }
         else {
             $identitySignal = [math]::Max((Get-PromptMatchScore $p.Leaf), (Get-PromptMatchScore $p.Name))
             if ($identitySignal -le 0) { continue }

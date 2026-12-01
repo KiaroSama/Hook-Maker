@@ -1,67 +1,115 @@
-# Test-Run-Guard: local heavy/release build finding (steering V103). Data only: reads the
-# already-tokenized command, never executes anything. Dot-sourced by Test-Run-Guard.ps1.
-# GitHub Actions CI is the sole build route; lightweight checks are never matched.
-
+# Local compilation and cache cleanup policy. Tokens are data; never run Cargo here.
 function Test-LocalBuildBypass {
-    param([string]$ProjectRoot)
-    if ([string]$env:ALLOW_LOCAL_HEAVY_BUILD -eq '1') { return 'allow-env' }
-    $dir = if ([string]::IsNullOrWhiteSpace([string]$env:LOCALAPPDATA)) { '' } else { Join-Path $env:LOCALAPPDATA 'HookMaker\state' }
-    if ($dir -eq '' -or -not [IO.Directory]::Exists($dir)) { return '' }
-    # shortcut: the state file name hashes cwd+repo slug, so any fresh billing/quota record counts (<2 days), upgrade if slug is cheap to read.
+    param([string]$ProjectRoot, [switch]$Approved)
+    if ($Approved -or [string]$env:ALLOW_LOCAL_HEAVY_BUILD -eq '1') { return 'allow-env' }
+    if ([string]::IsNullOrWhiteSpace($ProjectRoot) -or [string]::IsNullOrWhiteSpace([string]$env:LOCALAPPDATA)) { return '' }
+    $dir = Join-Path $env:LOCALAPPDATA 'HookMaker\state'
+    if (-not [IO.Directory]::Exists($dir)) { return '' }
+    # CI keys the record by cwd and its recorded repo slug. A sibling's blocker does not apply here.
+    $roots = @($ProjectRoot.ToLowerInvariant(), (Normalize-Path $ProjectRoot).ToLowerInvariant())
     foreach ($file in @(Get-ChildItem -LiteralPath $dir -Filter 'CiStatusCheck-External-*.txt' -File -ErrorAction SilentlyContinue)) {
-        if (((Get-Date) - $file.LastWriteTime).TotalDays -gt 2) { continue }
+        if ($file.Length -gt 16384 -or ((Get-Date) - $file.LastWriteTime).TotalDays -gt 2) { continue }
         try { $lines = @([IO.File]::ReadAllLines($file.FullName)) } catch { continue }
-        if (($lines.Count -ge 3) -and (($lines[2] + ' ' + $(if ($lines.Count -ge 4) { $lines[3] } else { '' })) -match '(?i)billing|quota')) { return 'ci-billing-block' }
+        if ($lines.Count -lt 4 -or $lines[1] -notmatch '^[\w.-]+/[\w.-]+$') { continue }
+        if ($lines[2] -ne 'account-billing' -and $lines[3] -notmatch '(?i)quota (?:exceeded|exhausted|reached)') { continue }
+        foreach ($root in $roots) {
+            $key = Get-ShortHash ($root + '|' + $lines[1].ToLowerInvariant())
+            if ($file.BaseName -eq ('CiStatusCheck-External-' + $key)) { return 'ci-billing-block' }
+        }
     }
     return ''
+}
+
+function Test-ScopedCargoClean {
+    param([string[]]$Arguments)
+    for ($i = 0; $i -lt $Arguments.Count; $i++) {
+        $arg = $Arguments[$i]
+        if ($arg -eq '--') { break }
+        if ($arg -cmatch '^(?:--workspace|--doc|--release|--dry-run|--help|-n|-h|--(?:package|profile)=.+|-p.+)$') { return $true }
+        if ($arg -cin @('-p', '--package', '--profile')) {
+            if (($i + 1) -lt $Arguments.Count -and $Arguments[$i + 1] -match '^[^-\s]') { return $true }
+        }
+        elseif ($arg -cin @('--manifest-path', '--target', '--target-dir', '--lockfile-path', '--config', '--color', '-Z', '-C')) { $i++ }
+    }
+    return $false
 }
 
 function Get-LocalHeavyBuildSegment {
     param([string[]]$Segment)
-    $s = @($Segment)
-    $envTokens = @($s | Where-Object { $_ -match '^[A-Za-z_][A-Za-z0-9_]*=' })
-    $idx = -1
-    for ($i = 0; $i -lt $s.Count; $i++) {
-        if ($s[$i] -match '^[A-Za-z_][A-Za-z0-9_]*=') { continue }
-        $name = Get-ProgramName $s[$i]
+    $envTokens = @($Segment | Where-Object { $_ -match '^[A-Za-z_][A-Za-z0-9_]*=' })
+    $idx = -1; $wsl = $false
+    for ($i = 0; $i -lt $Segment.Count; $i++) {
+        if ($Segment[$i] -match '^[A-Za-z_][A-Za-z0-9_]*=') { continue }
+        $name = Get-ProgramName $Segment[$i]
+        if ($name -eq 'wsl') { $wsl = $true; continue }
+        if ($wsl -and $Segment[$i] -in @('-d', '--distribution', '-u', '--user', '--cd')) { $i++; continue }
+        if ($wsl -and $Segment[$i] -in @('-e', '--exec', '--')) { continue }
         if ($name -in @('&', 'sudo', 'time', 'env', 'call')) { continue }
         $idx = $i; break
     }
-    if ($idx -lt 0) { return '' }
-    $prog = Get-ProgramName $s[$idx]
-    $argv = @(@($s | Select-Object -Skip ($idx + 1)) | ForEach-Object { ([string]$_).ToLowerInvariant() })
+    if ($idx -lt 0) { return $null }
+    $prog = Get-ProgramName $Segment[$idx]
+    $argv = @($Segment | Select-Object -Skip ($idx + 1))
     $argText = ' ' + ($argv -join ' ') + ' '
-    $summary = ($s | Select-Object -Skip $idx -First 6) -join ' '
-    $sub = ''
-    foreach ($a in $argv) { if (-not ($a.StartsWith('-') -or $a.StartsWith('+') -or $a.StartsWith('/'))) { $sub = $a; break } }
-    $release = ($argText -match '\s(--release|-r)\s') -or ($argText -match '\s--profile[ =]release\s')
-    if ($prog -eq 'cargo' -and (($sub -in @('build', 'b') -and $release) -or ($sub -eq 'zigbuild' -and $release))) { return $summary }
-    if ($prog -eq 'cargo-zigbuild' -and $release) { return $summary }
-    if ($prog -eq 'cross' -and $sub -eq 'build' -and $release) { return $summary }
-    if ($prog -eq 'dotnet' -and $sub -eq 'publish' -and (($argText -match '\s(-c|--configuration)[ =]?release\s') -or ($argText -match '\s(-r|--runtime)\s'))) { return $summary }
-    if ($prog -eq 'cmake' -and ($argText -match '\s--build\s') -and ($argText -match '\s--config[ =]release\s')) { return $summary }
-    if ($prog -eq 'msbuild' -and ($argText -match '\s[/-]p:configuration=release\s')) { return $summary }
-    if ($prog -eq 'go' -and $sub -eq 'build' -and (@($envTokens | Where-Object { $_ -match '^(?i)GOOS=' }).Count -gt 0) -and (@($envTokens | Where-Object { $_ -match '^(?i)GOARCH=' }).Count -gt 0)) {
-        return (($envTokens + $summary) -join ' ')
+    $summary = ($Segment | Select-Object -Skip $idx -First 6) -join ' '
+    $kind = 'local-heavy-build'
+    if ($prog -in @('cargo', 'cross')) {
+        $subIndex = 0
+        for (; $subIndex -lt $argv.Count; $subIndex++) {
+            $arg = $argv[$subIndex]
+            if ($arg -ceq '--') { return $null }
+            if ($arg -cin @('--config', '--color', '-Z', '-C')) { $subIndex++; continue }
+            if ($arg -notmatch '^[-+]') { break }
+            if ($arg -cin @('-h', '--help', '-V', '--version', '--list')) { return $null }
+        }
+        if ($subIndex -ge $argv.Count) { return $null }
+        $sub = $argv[$subIndex]
+        $options = @($argv | Select-Object -Skip ($subIndex + 1))
+        if ($prog -eq 'cargo' -and $sub -ceq 'clean') {
+            if (Test-ScopedCargoClean $options) { return $null }
+            $kind = 'bare-cargo-clean'
+        }
+        elseif ($sub -cin @('build', 'b', 'test', 't', 'check', 'c', 'clippy', 'bench', 'doc', 'run', 'r', 'rustc', 'rustdoc', 'fix', 'nextest', 'tarpaulin', 'llvm-cov', 'zigbuild', 'miri') -or
+                ($sub -cin @('package', 'publish') -and $options -cnotcontains '--no-verify')) {
+            foreach ($opt in $options) {
+                if ($opt -ceq '--') { break }
+                if ($opt -cin @('-h', '--help')) { return $null }
+            }
+            $kind = 'local-rust-compile'
+        }
+        else { return $null }
     }
-    return ''
+    elseif ($prog -eq 'cargo-zigbuild') { $kind = 'local-rust-compile' }
+    elseif ($prog -eq 'dotnet' -and $argText -match '^\s+publish\s' -and $argText -match '\s(?:(?:-c|--configuration)[ =]?release\s|(?:-r|--runtime)\s)') { }
+    elseif ($prog -eq 'cmake' -and $argText -match '\s--build\s' -and $argText -match '\s--config[ =]release\s') { }
+    elseif ($prog -eq 'msbuild' -and $argText -match '\s[/-]p:configuration=release\s') { }
+    elseif ($prog -eq 'go' -and $argText -match '^\s+build\s' -and ($envTokens -match '^GOOS=') -and ($envTokens -match '^GOARCH=')) {
+        $summary = ($envTokens + $summary) -join ' '
+    }
+    else { return $null }
+    return [pscustomobject]@{ Kind = $kind; CommandSummary = $summary; AllowBypass = ($kind -ne 'bare-cargo-clean') }
 }
 
 function Get-LocalHeavyBuildFinding {
-    param([string[]]$Tokens, [string]$ProjectRoot)
-    $segment = New-Object Collections.Generic.List[string]
-    $hit = ''
-    foreach ($t in (@($Tokens) + @(';'))) {
-        if ($t -in @(';', '&&', '||', '|', '&')) {
-            if ($segment.Count -gt 0) { $hit = Get-LocalHeavyBuildSegment -Segment $segment.ToArray(); if ($hit -ne '') { break } }
-            $segment.Clear()
+    param([string[]]$Tokens, [string]$ProjectRoot, [switch]$Approved)
+    $firstBuild = $null
+    # The shared tokenizer separates newlines, but leaves an attached semicolon in the token.
+    $split = foreach ($token in $Tokens) {
+        if ($token.Length -gt 1 -and $token.EndsWith(';')) { $token.TrimEnd(';'); ';' } else { $token }
+    }
+    foreach ($segment in @(Split-CommandSegments -Tokens @($split))) {
+        $hit = Get-LocalHeavyBuildSegment -Segment $segment
+        if ($null -eq $hit) { continue }
+        if (-not $hit.AllowBypass) {
+            $reason = 'Bare cargo clean wipes the shared build-dir for every project. Use cargo clean --workspace or cargo clean -p <package>; preview with --dry-run first.'
+            return ($hit | Add-Member -NotePropertyName Reason -NotePropertyValue $reason -PassThru)
         }
-        else { [void]$segment.Add([string]$t) }
+        if ($null -eq $firstBuild) { $firstBuild = $hit }
     }
-    if ($hit -eq '') { return $null }
-    if ((Test-LocalBuildBypass -ProjectRoot $ProjectRoot) -ne '') { return $null }
-    return [pscustomobject]@{
-        CommandSummary = $hit
-        Reason = 'local heavy/release build: GitHub Actions CI is the sole build route unless the user approves a local build for this task or CI is confirmed billing/quota-blocked (ALLOW_LOCAL_HEAVY_BUILD=1). Compiled binaries live as ONE canonical copy in <project>/bin/<binary>.exe (POSIX <project>/bin/<binary>), zero duplicates, all paths/launchers/tests wired to bin/.'
+    if ($null -eq $firstBuild -or (Test-LocalBuildBypass -ProjectRoot $ProjectRoot -Approved:$Approved) -ne '') { return $null }
+    $reason = 'GitHub Actions CI is the sole build route unless the user approves a local build for this task or a CI billing/quota block is verified. Keep ONE binary in <project>/bin/<binary>.exe (POSIX: no .exe).'
+    if ($firstBuild.Kind -eq 'local-rust-compile') {
+        $reason += ' Debug cargo test + cargo clippy --all-targets left 24.16 GB in target/. Local checks: cargo fmt --check, git diff --check.'
     }
+    return ($firstBuild | Add-Member -NotePropertyName Reason -NotePropertyValue $reason -PassThru)
 }

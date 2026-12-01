@@ -281,6 +281,16 @@
     # the inventory names PLUGINS, and individual plugin skills surface only in
     # the per-prompt shortlist below.
     Check 'the inventory does not dump every plugin skill name' ($r3s.Out -notmatch 'writing-plans') $r3s.Out
+    $v104PluginNames = @('numera-comic-colorizer', 'numera-video-sub-finder') + @(1..41 | ForEach-Object { 'fixture-' + $_ })
+    $v104CacheEntries = @{}
+    foreach ($name in $v104PluginNames) { $v104CacheEntries[$name] = @($name) }
+    $v104SummaryHook = New-ConfiguredSkillsHookCopy -EnvOverrides @{
+        SKILLS_DIR = (Join-Path $Work 'no-such-library'); GLOBAL_SKILLS_DIR = $threeGlobal
+        PLUGIN_SKILLS_ROOT = (New-PluginCache 'v104-inventory' $v104CacheEntries)
+    }
+    $v104Summary = Fire -HookPath $v104SummaryHook -Cwd $threeProj
+    Check 'V104 inventory counts 43 plugin namespaces even when the display truncates the list' (
+        $v104Summary.Out -match 'Plugin skills: 43/43 plugins' -and $v104Summary.Out -match '\+19 more plugins') $v104Summary.Out
     $emptyPluginRoot = Join-Path $Work 'empty-plugin-cache'
     New-Item -ItemType Directory -Path $emptyPluginRoot -Force | Out-Null
     $emptyPluginHook = New-ConfiguredSkillsHookCopy -EnvOverrides @{

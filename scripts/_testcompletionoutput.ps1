@@ -7,6 +7,29 @@
 # Dot-sourced by Test-TestCompletionCheck.ps1 into the caller's scope (uses
 # its harness, helpers and workspace) - not a standalone suite.
 
+    & {
+        . (Join-Path $HooksRoot 'Test-Completion-Check/_output.ps1')
+        foreach ($line in @('DEEP DEBUG: COMPLETE', '# **DEEP DEBUG: COMPLETE**', 'FINAL CLOSURE: BLOCKED', '# **FINAL CLOSURE: BLOCKED**')) {
+            Check ('verdict parser accepts ' + $line) (Test-WorkflowVerdictLine $line)
+        }
+        foreach ($line in @((([string][char]0x200F) + '# **DEEP DEBUG: COMPLETE**'), ('# **FINAL CLOSURE: BLOCKED**' + [char]0x2069), 'DEEP DEBUG: COMPLETE pending', '# **not a verdict**')) {
+            Check 'verdict parser rejects bidi marks and lookalike prose' (-not (Test-WorkflowVerdictLine $line))
+        }
+        $runtimeInput = [pscustomobject]@{ cwd = $Work; session_id = 'verdict-adapter'; hook_event_name = 'Stop' }
+        $savedLocal = $env:LOCALAPPDATA
+        $capture = New-Object IO.StringWriter
+        $stdout = [Console]::Out
+        try {
+            $env:LOCALAPPDATA = $Work
+            [Console]::SetOut($capture)
+            $null = Write-HookResult -Client claude -EventName Stop -Kind advisory -HookName 'Test-Completion-Check' -HookInput $runtimeInput `
+                -Message "Ordinary`n`nblocked`n`n`n# **DEEP DEBUG: BLOCKED**`n`n`nReason`n`n`n# **FINAL CLOSURE: BLOCKED**`n`n`nReason"
+        }
+        finally { [Console]::SetOut($stdout); $env:LOCALAPPDATA = $savedLocal }
+        Check 'adapter keeps both headings and their blank lines while rewriting ordinary prose' (
+            (ConvertFrom-HookOutput $capture.ToString()).systemMessage -match 'Ordinary\nunverified\n{3}# \*\*DEEP DEBUG: BLOCKED\*\*\n{3}Reason\n{3}# \*\*FINAL CLOSURE: BLOCKED\*\*\n{3}Reason') $capture.ToString()
+    }
+
     # =====================================================================
     # R035: a LIVE guarded run is the safety condition, so it is what a real gate
     # is proved with here. A terminated receipt is reported, never stopped on.

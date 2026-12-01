@@ -61,7 +61,7 @@ function Add-Commit {
 function New-IsolatedHookCopy {
     $dir = Join-Path $Work ('hookcopy-' + [guid]::NewGuid().ToString('N').Substring(0, 6))
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
-    Copy-Item $Hook (Join-Path $dir 'Docs-Freshness-Check.ps1')
+    Copy-Item -Path (Join-Path (Split-Path -Parent $Hook) '*.ps1') -Destination $dir
     Copy-TestRuntimeLibraries -SourceHookLib $HookLib -Destination (Join-Path $Work '_hooklib.ps1')
     $fakeLocal = Join-Path $dir '_fakelocal'
     New-Item -ItemType Directory -Path $fakeLocal -Force | Out-Null
@@ -537,13 +537,15 @@ try {
     Check 'Claude gets a self-contained runtime copy' (
         ($claudeJson -like '*hooks\\Hook-Maker\\Docs-Freshness-Check\\Docs-Freshness-Check.ps1*') -and
         (Test-Path (Join-Path $tgt '.claude\hooks\Hook-Maker\Docs-Freshness-Check\Docs-Freshness-Check.ps1')) -and
-        (Test-Path (Join-Path $tgt '.claude\hooks\Hook-Maker\Docs-Freshness-Check\_hooklib.ps1')))
+        (Test-Path (Join-Path $tgt '.claude\hooks\Hook-Maker\Docs-Freshness-Check\_hooklib.ps1')) -and
+        (Test-Path (Join-Path $tgt '.claude\hooks\Hook-Maker\Docs-Freshness-Check\_skillmanifests.ps1')))
     Check 'Claude command does not point back at the tool''s own hooks directory' ($claudeJson -notlike ('*' + ((Split-Path -Parent $PSScriptRoot) + '\hooks\').Replace('\', '\\') + '*'))
     $codexJson = ''
     if (Test-Path (Join-Path $tgt '.codex\hooks.json')) { $codexJson = [System.IO.File]::ReadAllText((Join-Path $tgt '.codex\hooks.json')) }
     Check 'Codex gets a self-contained runtime copy' (
         ($codexJson -like '*hooks\\Hook-Maker\\Docs-Freshness-Check\\Docs-Freshness-Check.ps1*') -and
-        (Test-Path (Join-Path $tgt '.codex\hooks\Hook-Maker\Docs-Freshness-Check\Docs-Freshness-Check.ps1')))
+        (Test-Path (Join-Path $tgt '.codex\hooks\Hook-Maker\Docs-Freshness-Check\Docs-Freshness-Check.ps1')) -and
+        (Test-Path (Join-Path $tgt '.codex\hooks\Hook-Maker\Docs-Freshness-Check\_skillmanifests.ps1')))
     Check 'Codex command does not point back at the tool''s own hooks directory' ($codexJson -notlike ('*' + ((Split-Path -Parent $PSScriptRoot) + '\hooks\').Replace('\', '\\') + '*'))
 }
 finally {

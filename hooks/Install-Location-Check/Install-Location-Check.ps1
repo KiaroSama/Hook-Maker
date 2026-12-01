@@ -74,7 +74,8 @@ function Get-InstallAdvisories {
     $Tokens = $split.ToArray()
     foreach ($segment in @(Split-CommandSegments -Tokens $Tokens)) {
         foreach ($warn in @(Get-SegmentPolicyWarnings -Tokens @($segment))) {
-            $wfp = Get-ShortHash (($SessionId + '|policy|' + $warn.Key).ToLowerInvariant())
+            $warningId = if ($warn.Key -like 'cargo-*') { $warn.Key + '|' + $warn.Message } else { $warn.Key }
+            $wfp = Get-ShortHash (($SessionId + '|policy|' + $warningId).ToLowerInvariant())
             if ($seen.Contains($wfp)) { continue }
             [void]$seen.Add($wfp)
             [void]$newFingerprints.Add($wfp)

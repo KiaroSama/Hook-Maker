@@ -240,6 +240,7 @@ else {
 }
 $message = 'DEPENDABOT CHECK (' + $repoSlug + '): ' + $prs.Count + ' pending Dependabot PR(s) (verified app/dependabot):' + "`n" +
     (($prLines -join "`n") + $moreNote) + "`n" +
-    $priorityNote + ' BEFORE action global-github-automation-rules.md Dependabot FULL. Unrelated incl.SECURITY: defer; interrupt only if requested/relevant/confirmed unsafe. No label-only action/auto MAJOR/PRERELEASE.'
+    $priorityNote + ' BEFORE action global-github-automation-rules.md Dependabot FULL. Unrelated incl.SECURITY: defer; interrupt only if requested/relevant/confirmed unsafe. No label-only action/auto MAJOR/PRERELEASE.' + "`n" +
+    'Coverage: public dependabot[bot], github-advanced-security[bot] (CodeQL), socket-security[bot], semgrep-code-kiarosama, coderabbitai[bot], Gitleaks workflow; private dependabot[bot], socket-security[bot], Gitleaks workflow, hosted Semgrep only on Sec12''s nine repos. vercel[bot] and cloudflare-workers-and-pages are deploy apps, not security coverage.'
 
 Write-ContextIfNew -Fingerprint (($fingerprintParts | Sort-Object) -join '|') -Message $message

@@ -160,7 +160,7 @@
         $rLb = Fire -HookPath $hcLb.Script -Cwd $Proj -EventName 'PreToolUse' -Command $heavy -LocalAppData $hcLb.LocalAppData
         Check ('V103 heavy build flagged: ' + $heavy) ((Get-Message $rLb.Out) -match 'LOCAL HEAVY BUILD' -and (Get-Message $rLb.Out) -match 'GitHub Actions CI is the sole build route' -and (Get-Message $rLb.Out) -match '<project>/bin/<binary>\.exe') $rLb.Out
     }
-    foreach ($light in @('cargo check', 'cargo clippy --all-targets', 'cargo test', 'cargo build', 'go vet ./...', 'npm run build', 'dotnet build')) {
+    foreach ($light in @('cargo fmt --check', 'cargo fmt', 'cargo --version', 'cargo -V', 'cargo metadata', 'cargo tree', 'git diff --check', 'go vet ./...', 'npm run build', 'dotnet build')) {
         $rLb = Fire -HookPath $hcLb.Script -Cwd $Proj -EventName 'PreToolUse' -Command $light -LocalAppData $hcLb.LocalAppData
         Check ('V103 lightweight command not flagged: ' + $light) ((Get-Message $rLb.Out) -notmatch 'LOCAL HEAVY BUILD') $rLb.Out
     }
@@ -172,8 +172,36 @@
     Check 'V103 ALLOW_LOCAL_HEAVY_BUILD=1 bypasses the finding' ((Get-Message $rLb.Out) -notmatch 'LOCAL HEAVY BUILD') $rLb.Out
     $hcLbBill = New-IsolatedHookCopy
     $lbState = Join-Path $hcLbBill.LocalAppData 'HookMaker\state'; [void][IO.Directory]::CreateDirectory($lbState)
-    [IO.File]::WriteAllLines((Join-Path $lbState 'CiStatusCheck-External-abc123.txt'), @('sha', 'owner/repo', 'account-billing', 'spending limit reached (billing)', '2026-11-27T00:00:00Z', 'fp', '2026-11-27T00:00:00Z'))
+    $lbKey = & { . $HookLib; Get-ShortHash ($Proj.ToLowerInvariant() + '|owner/repo') }
+    $now = [DateTime]::UtcNow.ToString('o')
+    [IO.File]::WriteAllLines((Join-Path $lbState ('CiStatusCheck-External-' + $lbKey + '.txt')), @('sha', 'owner/repo', 'account-billing', 'spending limit reached (billing)', $now, 'fp', $now))
     $rLb = Fire -HookPath $hcLbBill.Script -Cwd $Proj -EventName 'PreToolUse' -Command 'cargo build --release' -LocalAppData $hcLbBill.LocalAppData
     Check 'V103 confirmed CI billing block bypasses the finding' ((Get-Message $rLb.Out) -notmatch 'LOCAL HEAVY BUILD') $rLb.Out
+    # Exercise the recognizer in-process; the two wire tests below prove the gate.
+    & {
+        $guardRoot = Split-Path -Parent $hcLb.Script
+        . (Join-Path $Work '_commandtokens.ps1')
+        . (Join-Path $guardRoot '_localbuildguard.ps1')
+        foreach ($sub in @('build', 'b', 'test', 't', 'check', 'c', 'clippy --all-targets', 'bench', 'doc', 'run', 'r', 'nextest run', 'tarpaulin', 'llvm-cov', 'package', 'publish')) {
+            $hit = Get-LocalHeavyBuildSegment -Segment @(Split-CommandTokens -Text ('cargo ' + $sub))
+            Check ('V104 blocks local Cargo compile: ' + $sub) ($null -ne $hit -and $hit.Kind -eq 'local-rust-compile' -and $hit.AllowBypass) $hit
+        }
+        foreach ($scope in @('--workspace', '-p foo', '-pfoo', '--package foo', '--package=foo', '--doc', '--release', '--profile dev', '--profile=dev', '--dry-run', '-n', '-h', '--help')) {
+            Check ('V104 allows scoped/preview clean: ' + $scope) ($null -eq (Get-LocalHeavyBuildSegment -Segment @(Split-CommandTokens -Text ('cargo clean ' + $scope))))
+        }
+        foreach ($unscope in @('--manifest-path Cargo.toml', '-v -q', '--profile', '-p', '--manifest-path --workspace', '-- --workspace')) {
+            $hit = Get-LocalHeavyBuildSegment -Segment @(Split-CommandTokens -Text ('cargo clean ' + $unscope))
+            Check ('V104 clean needs real scope or preview: ' + $unscope) ($null -ne $hit -and $hit.Kind -eq 'bare-cargo-clean' -and -not $hit.AllowBypass) $hit
+        }
+    }
+    $rLb = Fire -HookPath $hcLb.Script -Cwd $Proj -EventName 'PreToolUse' -Command 'cargo test' -LocalAppData $hcLb.LocalAppData
+    $cargoMsg = Get-Message $rLb.Out
+    Check 'V104 debug cargo test denies with cache-safe alternatives' ($rLb.Out -match '"permissionDecision"\s*:\s*"deny"' -and $cargoMsg -match '24\.16 GB' -and $cargoMsg -match 'cargo fmt --check' -and $cargoMsg -match 'git diff --check') $rLb.Out
+    $rLb = Fire -HookPath $hcLbAllow.Script -Cwd $Proj -EventName 'PreToolUse' -Command 'cargo test --all' -LocalAppData $hcLbAllow.LocalAppData
+    Check 'V104 approved cargo test still reaches the test advisory' ((Get-Message $rLb.Out) -match 'Test-Run-Guard:.*advisory') $rLb.Out
+    $rLb = Fire -HookPath $hcLbAllow.Script -Cwd $Proj -EventName 'PreToolUse' -Command 'cargo build; cargo clean' -LocalAppData $hcLbAllow.LocalAppData -SessionId 'v104-clean-retry'
+    Check 'V104 bare clean denies even with explicit compile approval' ($rLb.Out -match '"permissionDecision"\s*:\s*"deny"' -and (Get-Message $rLb.Out) -match 'shared build-dir for every project.*cargo clean --workspace.*cargo clean -p <package>.*--dry-run') $rLb.Out
+    $rLb = Fire -HookPath $hcLbAllow.Script -Cwd $Proj -EventName 'PreToolUse' -Command 'cargo build; cargo clean' -LocalAppData $hcLbAllow.LocalAppData -SessionId 'v104-clean-retry'
+    Check 'V104 an identical bare clean retry still denies' ($rLb.Out -match '"permissionDecision"\s*:\s*"deny"') $rLb.Out
     $rLb = Fire -HookPath $hcLb.Script -Cwd $Proj -EventName 'PreToolUse' -Command 'gh run watch 123; sleep 300' -LocalAppData $hcLb.LocalAppData
     Check 'V103 blind CI wait hint names installed jq (jq-1.8.2) and gh --jq' ((Get-Message $rLb.Out) -match 'jq-1\.8\.2' -and (Get-Message $rLb.Out) -match 'gh --jq') $rLb.Out

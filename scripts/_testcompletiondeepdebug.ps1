@@ -30,6 +30,8 @@
         $null -ne $doc -and $null -eq $doc.PSObject.Properties['decision'] -and
         [string]$doc.systemMessage -match 'DEEP DEBUG: COMPLETE') $r.Out
     $ddCtx = [string]$doc.systemMessage
+    Check 'COMPLETE is a bold H1 with exactly two blank lines on both sides' (
+        $ddCtx -match '(?<!\n)\n{3}# \*\*DEEP DEBUG: COMPLETE\*\*\n{3}(?!\n)') $ddCtx
     Check 'COMPLETE limits verified scope to fresh clean observations without open run or note' (
         $ddCtx -match 'Scope: fresh clean current observations' -and
         $ddCtx -match 'no active/leak/owed note/unresolved timeout/kill') $ddCtx
@@ -55,7 +57,8 @@
     $r = Fire -Copy $c -Cwd $p
     $reason = Get-BlockReason $r.Out
     Check 'deep-debug active with NO guarded evidence -> blocks' ($r.Out -match '"systemMessage"') $r.Out
-    Check 'the block carries the exact DEEP DEBUG: BLOCKED (reason) line' ($reason -match '(?m)^DEEP DEBUG: BLOCKED \(') $reason
+    Check 'BLOCKED is a bold H1 with two blank lines on each side and a reason on its own line' (
+        $reason -match '(?<!\n)\n{3}# \*\*DEEP DEBUG: BLOCKED\*\*\n{3}\S') $reason
     Check 'the block names the missing evidence and the guarded-runner recovery' (
         $reason -match 'no current guarded run/result' -and $reason -match 'Run-Tests-Guarded\.ps1') $reason
     # Once per session: the unchanged no-evidence state does not re-block.
@@ -97,9 +100,9 @@
     $r = Fire -Copy $c -Cwd $p
     $reason = Get-BlockReason $r.Out
     Check 'deep-debug: the terminated block carries DEEP DEBUG: BLOCKED (concise reason)' (
-        $reason -match 'wallTimeout' -and $reason -match '(?m)^DEEP DEBUG: BLOCKED \(.+\)') $reason
+        $reason -match 'wallTimeout' -and $reason -match '(?m)^# \*\*DEEP DEBUG: BLOCKED\*\*\n{3}\S') $reason
     Check 'the BLOCKED reason is concise (derived from the finding, not the whole message)' (
-        ([regex]::Match($reason, 'DEEP DEBUG: BLOCKED \(([^)]+)\)').Groups[1].Value.Length) -le 170) $reason
+        $reason -match '# \*\*DEEP DEBUG: BLOCKED\*\*\n{3}[^\r\n]{1,160}(?:\r?\n|$)') $reason
 
     # =====================================================================
     Write-Host '--- E-05: stale/unproven evidence under deep-debug never reads COMPLETE ---' -ForegroundColor Cyan
@@ -112,7 +115,7 @@
     $reason = Get-BlockReason $r.Out
     Check 'a stale ok result under deep-debug -> BLOCKED, never COMPLETE' (
         $r.Out -match '"systemMessage"' -and $reason -match 'STALE/nonclean/noncurrent evidence' -and
-        $reason -match '(?m)^DEEP DEBUG: BLOCKED \(' -and $reason -notmatch 'DEEP DEBUG: COMPLETE') $reason
+        $reason -match '(?m)^# \*\*DEEP DEBUG: BLOCKED\*\*$' -and $reason -notmatch 'DEEP DEBUG: COMPLETE') $reason
     $r = Fire -Copy $c -Cwd $p
     Check 'anti-loop: the unchanged stale-evidence BLOCKED state emits once per session' ($r.Exit -eq 0 -and $r.Out -eq '') $r.Out
 

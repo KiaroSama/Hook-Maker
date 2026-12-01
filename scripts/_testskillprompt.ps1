@@ -69,18 +69,22 @@
         $spBoth.Out -match $spCodeqlOffered -and $spBoth.Out -notmatch 'sample-create-new-file') $spBoth.Out
 
     # =====================================================================
-    Write-Host '--- Skills-Check V103: new/updated plugin skills match prompts ---' -ForegroundColor Cyan
-    $v103Cache = New-PluginCache 'v103-plugin-cache' @{
+    Write-Host '--- Skills-Check V104: new/updated plugin skills match prompts ---' -ForegroundColor Cyan
+    $v103Cache = New-PluginCache 'v104-plugin-cache' @{
         'revayat-scientific' = @('revayat-scientific')
         'revayat-subtitle'   = @('revayat-subtitle-sync')
         'telegram-operator'  = @('bot-clone')
+        'numera-comic-colorizer' = @('numera-comic-colorizer')
+        'numera-video-sub-finder' = @('numera-video-sub-finder')
     }
-    $v103Reg = Join-Path $Work 'v103-installed.json'
+    $v103Reg = Join-Path $Work 'v104-installed.json'
     Write-Utf8 $v103Reg (@{
         plugins = @{
             'revayat-scientific@revayat-scientific-skill' = @(@{ scope = 'user'; installPath = (Join-Path $v103Cache 'market/revayat-scientific/1.0.0'); version = '2.2.3' })
-            'revayat-subtitle@revayat-subtitle-skill'     = @(@{ scope = 'user'; installPath = (Join-Path $v103Cache 'market/revayat-subtitle/1.0.0'); version = '3.0.3' })
+            'revayat-subtitle@revayat-subtitle-marketplace' = @(@{ scope = 'user'; installPath = (Join-Path $v103Cache 'market/revayat-subtitle/1.0.0'); version = '3.2.0' })
             'telegram-operator@telegram-operator'         = @(@{ scope = 'user'; installPath = (Join-Path $v103Cache 'market/telegram-operator/1.0.0'); version = '1.6.0' })
+            'numera-comic-colorizer@numera-comic-colorizer-skill' = @(@{ scope = 'user'; installPath = (Join-Path $v103Cache 'market/numera-comic-colorizer/1.0.0'); version = '1.0.3' })
+            'numera-video-sub-finder@numera-video-sub-finder' = @(@{ scope = 'user'; installPath = (Join-Path $v103Cache 'market/numera-video-sub-finder/1.0.0'); version = '0.8.0' })
         }
     } | ConvertTo-Json -Depth 6)
     $v103Hook = New-ConfiguredSkillsHookCopy -EnvOverrides @{
@@ -89,14 +93,17 @@
         PLUGIN_SKILLS_ROOT = $v103Cache
         CLAUDE_PLUGINS_FILE = $v103Reg
     }
-    $v103Proj = New-Proj 'SkillsV103'
+    $v103Proj = New-Proj 'SkillsV104'
     foreach ($case in @(
         @{ Id = 'sci'; Prompt = 'use revayat scientific to translate this paper'; Want = 'revayat-scientific:revayat-scientific' },
         @{ Id = 'sub'; Prompt = 'run revayat subtitle sync on this episode'; Want = 'revayat-subtitle:revayat-subtitle-sync' },
-        @{ Id = 'bot'; Prompt = 'use bot-clone to clone the telegram bot'; Want = 'telegram-operator:bot-clone' }
+        @{ Id = 'bot'; Prompt = 'use bot-clone to clone the telegram bot'; Want = 'telegram-operator:bot-clone' },
+        @{ Id = 'comic'; Prompt = 'Colorize these grayscale manhwa pages'; Want = 'numera-comic-colorizer:numera-comic-colorizer' },
+        @{ Id = 'subs'; Prompt = 'Extract burned-in subtitles from this episode with OCR'; Want = 'numera-video-sub-finder:numera-video-sub-finder' },
+        @{ Id = 'queue'; Prompt = 'Run nvsf-queue on the next episode'; Want = 'numera-video-sub-finder:numera-video-sub-finder' }
     )) {
         $rV103 = Fire -HookPath $v103Hook -Cwd $v103Proj -RawStdin (New-PromptStdin -Cwd $v103Proj -EventName 'UserPromptSubmit' -Prompt $case.Prompt -SessionId ('v103-' + $case.Id))
-        Check ('V103 prompt offers ' + $case.Want) ($rV103.Out -match [regex]::Escape($case.Want)) $rV103.Out
+        Check ('V104 prompt offers ' + $case.Want) ($rV103.Out -match [regex]::Escape($case.Want)) $rV103.Out
     }
 
     # =====================================================================

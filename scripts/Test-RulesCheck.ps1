@@ -343,7 +343,8 @@ try {
         # The verdict marker is a FIXED token the workflow matches on, so it is
         # delivered verbatim even on an advisory - the advisory vocabulary
         # rewrite must never turn `DEEP DEBUG: BLOCKED` into anything else.
-        ([string](($r.Out | ConvertFrom-Json).hookSpecificOutput.additionalContext)).Contains('DEEP DEBUG: COMPLETE or DEEP DEBUG: BLOCKED')) $r.Out
+        $r.Out.Contains('# **DEEP DEBUG: COMPLETE** or # **DEEP DEBUG: BLOCKED**') -and
+        $r.Out.Contains('bold H1, plain LTR (no RLM/RLI/PDI), exactly two blank lines before and after')) $r.Out
     # Goal/dispositions/integration/recursion live in the full workflow owners;
     # the public reminder proves routing only, never their execution.
     Check 'Ponytail native reference remains ONCE after proof' (
@@ -353,19 +354,27 @@ try {
     $r2 = Fire -Cwd $projDD -RawStdin (New-PromptStdin -Cwd $projDD -Prompt '::deep-debug again please' -SessionId 'dd-s1')
     Check 'repeated unchanged ::deep-debug guidance is fingerprint-suppressed in the SAME session' ($r2.Exit -eq 0 -and $r2.Out -eq '') $r2.Out
     $r3 = Fire -Cwd $projDD -RawStdin (New-PromptStdin -Cwd $projDD -Prompt '::deep-debug' -SessionId 'dd-s2')
-    Check 'a NEW session re-reports the ::deep-debug guidance' ($r3.Out -like '*BEFORE ::deep-debug*End DEEP DEBUG:*') $r3.Out
+    Check 'a NEW session re-reports the ::deep-debug guidance' ($r3.Out -like '*BEFORE ::deep-debug*# **DEEP DEBUG: COMPLETE** or # **DEEP DEBUG: BLOCKED**.*') $r3.Out
     (Get-Item (Join-Path $globalClaude 'alpha.md')).LastWriteTimeUtc = [DateTime]::UtcNow.AddMinutes(15)
     $r4 = Fire -Cwd $projDD -RawStdin (New-PromptStdin -Cwd $projDD -Prompt '::deep-debug' -SessionId 'dd-s2')
     Check 'changed rule state still re-reports while consumed dd guidance stays suppressed' (
-        $r4.Out -like '*CHANGED:*alpha.md*' -and $r4.Out -notlike '*BEFORE ::deep-debug*End DEEP DEBUG:*') $r4.Out
+        $r4.Out -like '*CHANGED:*alpha.md*' -and $r4.Out -notlike '*BEFORE ::deep-debug*# **DEEP DEBUG: COMPLETE** or # **DEEP DEBUG: BLOCKED**.*') $r4.Out
     # Codex shape: same graph bounds, client-native command references only.
     $projDDx = Join-Path $Work 'projDDx'; New-Item -ItemType Directory -Path $projDDx -Force | Out-Null
     $null = Fire -Cwd $projDDx -Claude $false   # consume the codex first-run baseline
     $r = Fire -Cwd $projDDx -Claude $false -RawStdin (New-PromptStdin -Cwd $projDDx -Prompt '::deep-debug' -SessionId 'ddx-s1')
     Check 'codex ::deep-debug guidance uses client-native references, not Claude slash literals' (
-        $r.Out -like '*BEFORE ::deep-debug*End DEEP DEBUG:*' -and $r.Out -like '*EVERY bug/phase*' -and $r.Out -notlike '*NATIVE command*' -and
+        $r.Out -like '*BEFORE ::deep-debug*# **DEEP DEBUG: COMPLETE** or # **DEEP DEBUG: BLOCKED**.*' -and $r.Out -like '*EVERY bug/phase*' -and $r.Out -notlike '*NATIVE command*' -and
         $r.Out -like '*verified installed ponytail-audit*' -and $r.Out -notlike '*/ponytail:ponytail-audit*' -and
         $r.Out -notlike '*/goal*') $r.Out
+    $closurePrompt = New-PromptStdin -Cwd $projDD -Prompt '::final-closure' -SessionId 'dd-s2'
+    $r = Fire -Cwd $projDD -RawStdin $closurePrompt
+    Check 'final closure routes independently and requires the same exact verdict format' (
+        $r.Out.Contains('WORKFLOWS.md Final Project Closure FULL') -and
+        $r.Out.Contains('# **FINAL CLOSURE: COMPLETE** or # **FINAL CLOSURE: BLOCKED**') -and
+        $r.Out.Contains('bold H1, plain LTR (no RLM/RLI/PDI), exactly two blank lines before and after')) $r.Out
+    $r = Fire -Cwd $projDD -RawStdin $closurePrompt
+    Check 'unchanged final-closure guidance is silent on the same session' ($r.Exit -eq 0 -and $r.Out -eq '') $r.Out
 
     # =====================================================================
     Write-Host '--- closing half: the "Rules applied:" confirmation at Stop/SubagentStop ---' -ForegroundColor Cyan

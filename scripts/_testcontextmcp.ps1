@@ -112,7 +112,7 @@ function Invoke-McpV102Regression {
     $ungraphed = New-Proj 'McpV102Ungraphed'
     $graphPrompt = 'Check cross-cutting architecture and PR graph impact in docs'
     $r = Fire -HookPath $McpHook -Cwd $graphed -RawStdin (New-PromptStdin $graphed 'UserPromptSubmit' $graphPrompt 'v102-graph-on')
-    Check 'V102 Graphify-mcp trigger fires when graphify-out/graph.json exists' ($r.Out -match 'Graphify-mcp' -and $r.Out -match 'query_graph') $r.Out
+    Check 'V104 Graphify-mcp 0.9.122 route fires when graphify-out/graph.json exists' ($r.Out -match 'Graphify-mcp' -and $r.Out -match '0\.9\.122' -and $r.Out -match 'query_graph') $r.Out
     $r = Fire -HookPath $McpHook -Cwd $ungraphed -RawStdin (New-PromptStdin $ungraphed 'UserPromptSubmit' $graphPrompt 'v102-graph-absent')
     Check 'V102 Graphify-mcp trigger stays silent without graphify-out/graph.json' ($r.Out -notmatch 'Graphify-mcp') $r.Out
     New-Item -ItemType Directory -Path (Join-Path $disProj 'graphify-out') -Force | Out-Null
@@ -159,8 +159,11 @@ function Invoke-McpV103Regression {
     $r = Fire -HookPath $McpHook -Cwd $p103 -RawStdin (New-PromptStdin $p103 'UserPromptSubmit' 'Rename the helper function in src/util.ps1' 'v103-local')
     Check 'V103 ordinary local code prompt does not fire Scrapling-Server' ($r.Out -notmatch 'Scrapling-Server') $r.Out
     $r = Fire -HookPath $McpHook -Cwd $p103 -RawStdin (New-PromptStdin $p103 'UserPromptSubmit' 'Port the parser to Rust' 'v103-rust')
-    Check 'V103 rust-anything route names 5.0.1 and 24 tools' ($r.Out -match 'rust-anything' -and $r.Out -match '5\.0\.1' -and $r.Out -match '24 tools') $r.Out
-    Check 'V103 rust-anything gate note names 5.0.1 and 24 tools' ($script:NoteRustAnything -match '5\.0\.1' -and $script:NoteRustAnything -match '24 tools')
+    Check 'V104 rust-anything route names 5.0.2 and 24 tools' ($r.Out -match 'rust-anything' -and $r.Out -match '5\.0\.2' -and $r.Out -match '24 tools') $r.Out
+    Check 'V104 rust-anything gate note names 5.0.2 and 24 tools' ($script:NoteRustAnything -match '5\.0\.2' -and $script:NoteRustAnything -match '24 tools')
+    Check 'V104 Numera CLI skills do not add MCP connectors' (
+        @($script:PluginMcpConnectorMap.Keys | Where-Object { $_ -match '^numera-(comic-colorizer|video-sub-finder)@' }).Count -eq 0 -and
+        @($script:ConnectorTriggers | Where-Object { $_.Connector -match 'numera-(comic-colorizer|video-sub-finder)' }).Count -eq 0)
 }
 
     Invoke-McpGatewayRegression (Split-Path -Parent $PSScriptRoot)

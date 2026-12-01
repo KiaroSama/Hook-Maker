@@ -419,20 +419,23 @@ foreach ($path in @($previousEntries.Keys | Sort-Object)) {
         [void]$removedFiles.Add($path)
     }
 }
-# ---- ::deep-debug codeword (UserPromptSubmit only) ----
-# CODEWORDS.md: a codeword activates only as a standalone ::-prefixed token;
-# ordinary prose ("let's deep debug this") must never trigger the workflow
-# path. Advisory only - the hook never executes a command, a codeword, or Ponytail.
+# Codewords route guidance only. Never run the workflow from this hook.
 $sessionId = [string](Get-Field $hookInput 'session_id')
 $deepDebug = $false
+$finalClosure = $false
 if ($eventName -eq 'UserPromptSubmit') {
     $prompt = [string](Get-Field $hookInput 'prompt')
-    if ($prompt -match '(?i)(^|\s)::deep-debug([\s.,;:!?]|$)') { $deepDebug = $true }
+    $deepDebug = $prompt -match '(?i)(^|\s)::deep-debug([\s.,;:!?]|$)'
+    $finalClosure = $prompt -match '(?i)\A\s*::final-closure(?:[\s.,;:!?]|\z)'
 }
 # Unchanged ::deep-debug guidance is suppressed per session: a repeat in the
 # SAME session stays silent, a new session re-reports. Rule-file changes are
 # fingerprinted separately above, so changed rule state still re-reports.
 $ddStatePath = Join-Path $stateDir ('RulesCheck-dd-' + $Client + '-' + (Get-ShortHash $cwd.ToLowerInvariant()) + '.txt')
+$closureStatePath = $ddStatePath -replace 'RulesCheck-dd-', 'RulesCheck-closure-'
+if ($finalClosure -and $sessionId -ne '') {
+    try { if ([IO.File]::ReadAllText($closureStatePath).Trim() -eq $sessionId) { $finalClosure = $false } } catch { }
+}
 if ($deepDebug -and $sessionId -ne '' -and (Test-Path -LiteralPath $ddStatePath -PathType Leaf)) {
     try {
         if (([System.IO.File]::ReadAllText($ddStatePath)).Trim() -eq $sessionId) { $deepDebug = $false }
@@ -441,7 +444,7 @@ if ($deepDebug -and $sessionId -ne '' -and (Test-Path -LiteralPath $ddStatePath 
 }
 
 $rulesMoved = ($firstRun -or $newFiles.Count -gt 0 -or $changedFiles.Count -gt 0 -or $removedFiles.Count -gt 0)
-if (-not $rulesMoved -and -not $deepDebug -and $languageNote -eq '' -and $researchNote -eq '' -and $telegramNote -eq '') {
+if (-not $rulesMoved -and -not $deepDebug -and -not $finalClosure -and $languageNote -eq '' -and $researchNote -eq '' -and $telegramNote -eq '') {
     exit 0
 }
 
@@ -501,10 +504,16 @@ if ($rulesMoved) {
 }
 if ($deepDebug) {
     [void]$lines.Add('RULES CHECK (' + $Client + '): BEFORE ::deep-debug read WORKFLOWS.md Deep Debug/skill-policy-deep-debug.md/CODEWORDS.md FULL, EVERY bug/phase.')
-    [void]$lines.Add('- ::deep-debug is BOUNDED: end DEEP DEBUG: COMPLETE or DEEP DEBUG: BLOCKED.')
+    [void]$lines.Add('- Bounded. End with # **DEEP DEBUG: COMPLETE** or # **DEEP DEBUG: BLOCKED**.')
     [void]$lines.Add('- Ledger first: verify/reject/defer/block each item; goal is human-only.')
     [void]$lines.Add('- ::multi-agent: independent streams, unified proof; no nesting.')
-    [void]$lines.Add('After proof: ' + $ponytailRef + ' ONCE, safe cuts/targeted checks/final proof only. End DEEP DEBUG: COMPLETE/BLOCKED.')
+    [void]$lines.Add('After proof: ' + $ponytailRef + ' ONCE, safe cuts/targeted checks/final proof only.')
+}
+if ($finalClosure) {
+    [void]$lines.Add('::final-closure: WORKFLOWS.md Final Project Closure FULL. End with # **FINAL CLOSURE: COMPLETE** or # **FINAL CLOSURE: BLOCKED**.')
+}
+if ($deepDebug -or $finalClosure) {
+    [void]$lines.Add('Verdict: bold H1, plain LTR (no RLM/RLI/PDI), exactly two blank lines before and after.')
 }
 
 # ---- persist state, then report ----
@@ -512,7 +521,7 @@ try {
     # Create the directory only when something is actually going to be written.
     # Creating it first meant a project with no rule files - which writes nothing
     # and says nothing - still left Hook Maker state on the machine.
-    $writesState = $rulesMoved -or ($deepDebug -and $sessionId -ne '')
+    $writesState = $rulesMoved -or (($deepDebug -or $finalClosure) -and $sessionId -ne '')
     if ($writesState -and -not (Test-Path -LiteralPath $stateDir -PathType Container)) {
         New-Item -ItemType Directory -Path $stateDir -Force | Out-Null
     }
@@ -521,6 +530,9 @@ try {
     }
     if ($deepDebug -and $sessionId -ne '') {
         [System.IO.File]::WriteAllText($ddStatePath, $sessionId)
+    }
+    if ($finalClosure -and $sessionId -ne '') {
+        [IO.File]::WriteAllText($closureStatePath, $sessionId)
     }
 }
 catch { }

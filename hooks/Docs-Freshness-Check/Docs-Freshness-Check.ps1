@@ -178,6 +178,7 @@ if ($null -eq $hookInput) { exit 0 }
 # Receipt for this Stop round (spec 007 RD-4): running now; pass, block or error
 # when the gate finishes. A timeout kill leaves it running, never a pass.
 $gateReceipt = if (Get-Command Start-StopGateReceipt -ErrorAction SilentlyContinue) { Start-StopGateReceipt -HookInput $hookInput -HookName 'Docs-Freshness-Check' } else { $null }
+$manifestReminder = ''
 try {
 $cwd = [string](Get-Field $hookInput 'cwd')
 if ([string]::IsNullOrWhiteSpace($cwd) -or -not (Test-Path -LiteralPath $cwd -PathType Container)) { exit 0 }
@@ -187,17 +188,16 @@ $eventName = [string](Get-Field $hookInput 'hook_event_name')
 if ([string]::IsNullOrWhiteSpace($eventName)) { $eventName = 'SessionStart' }
 if ($eventName -ne 'SessionStart' -and $eventName -ne 'Stop' -and $eventName -ne 'PreToolUse') { exit 0 }
 
-# Is this tool call a `git push`? Returns the directory git pushes from, or ''.
 # The command is DATA: tokenized, never executed or re-parsed as a nested shell.
-function Get-GitPushDirectory {
+function Get-GitPublishCommands {
     param($HookInput, [string]$Cwd)
     $toolInput = Get-Field $HookInput 'tool_input'
-    if ($null -eq $toolInput) { return '' }
+    if ($null -eq $toolInput) { return }
     $raw = Get-Field $toolInput 'command'
     if ($null -eq $raw) { $raw = Get-Field $toolInput 'cmd' }
     $tokens = @()
     if ($raw -is [string]) {
-        if ($raw.Length -gt 8192) { return '' }
+        if ($raw.Length -gt 8192) { return }
         $tokens = @(Split-CommandTokens -Text $raw)
     }
     elseif ($raw -is [System.Collections.IEnumerable]) { $tokens = @(@($raw) | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' }) }
@@ -215,37 +215,57 @@ function Get-GitPushDirectory {
         $i = 1
         while ($i -lt $seg.Count -and $seg[$i].StartsWith('-')) {
             if (@('-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env') -ccontains $seg[$i]) {
-                if ($i + 1 -ge $seg.Count) { break }
+                if ($i + 1 -ge $seg.Count) { $i = $seg.Count; break }
                 if ($seg[$i] -ceq '-C') {
                     $value = $seg[$i + 1]
                     # .NET Framework throws on characters a path cannot hold (`a|b`): not a push this hook can place.
-                    try { $dir = if ([System.IO.Path]::IsPathRooted($value)) { $value } else { Join-Path $dir $value } } catch { return '' }
+                    try { $dir = if ([System.IO.Path]::IsPathRooted($value)) { $value } else { Join-Path $dir $value } } catch { $i = $seg.Count; break }
                 }
                 $i += 2
                 continue
             }
             $i++
         }
-        if ($i -lt $seg.Count -and $seg[$i] -ceq 'push') { return $dir }
+        if ($i -ge $seg.Count) { continue }
+        if ($seg[$i] -ceq 'push' -or ($seg[$i] -ceq 'tag' -and (Test-GitTagCreation -Arguments @($seg | Select-Object -Skip ($i + 1))))) {
+            [pscustomobject]@{ Directory = $dir; Kind = $seg[$i] }
+        }
     }
-    return ''
 }
 
+if ($eventName -in @('PreToolUse', 'Stop')) {
+    . (Join-Path $PSScriptRoot '_skillmanifests.ps1')
+}
 if ($eventName -eq 'PreToolUse') {
     $commandTokensPath = Join-Path $PSScriptRoot '_commandtokens.ps1'
     if (-not (Test-Path -LiteralPath $commandTokensPath -PathType Leaf)) { $commandTokensPath = Join-Path $PSScriptRoot '..\_commandtokens.ps1' }
     . $commandTokensPath
-    $pushDir = Get-GitPushDirectory -HookInput $hookInput -Cwd $rootFull
-    if ($pushDir -eq '' -or -not (Test-Path -LiteralPath $pushDir -PathType Container)) { exit 0 }
-    $rootFull = Normalize-Path $pushDir
+    $pushDir = ''
+    $checkedRoots = @{}
+    foreach ($publish in @(Get-GitPublishCommands -HookInput $hookInput -Cwd $rootFull)) {
+        if (-not (Test-Path -LiteralPath $publish.Directory -PathType Container)) { continue }
+        $repo = [string](Invoke-QuietCommand -FilePath git -ArgumentList @('-C', $publish.Directory, 'rev-parse', '--show-toplevel'))
+        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($repo)) { continue }
+        $repo = Normalize-Path $repo
+        if (-not $checkedRoots.ContainsKey($repo)) {
+            $details = @(Get-SkillManifestDetails -Root $repo)
+            if ($details.Count -gt 0) {
+                $reason = 'Skill manifests: ' + ($details -join '; ') + '. Run claude plugin validate . Revayat-Comic-Skill failed to install because .claude-plugin/marketplace.json was missing.'
+                exit (Write-HookResult -EventName 'PreToolUse' -Kind 'deny' -Reason $reason -Condition 'skill-manifest-parity').ExitCode
+            }
+            $checkedRoots[$repo] = $true
+        }
+        if ($pushDir -eq '' -and $publish.Kind -eq 'push') { $pushDir = Normalize-Path $publish.Directory }
+    }
+    if ($pushDir -eq '') { exit 0 }
+    $rootFull = $pushDir
 }
 
-$gitAvailable = ($null -ne (Get-Command git -ErrorAction SilentlyContinue))
-if ($gitAvailable) {
-    $inside = Invoke-QuietCommand -FilePath git -ArgumentList @('-C', $rootFull, 'rev-parse', '--is-inside-work-tree')
-    $gitAvailable = ($LASTEXITCODE -eq 0 -and [string]$inside -eq 'true')
+if ($eventName -ne 'PreToolUse') {
+    if ($null -eq (Get-Command git -ErrorAction SilentlyContinue)) { exit 0 }
+    $repo = [string](Invoke-QuietCommand -FilePath git -ArgumentList @('-C', $rootFull, 'rev-parse', '--show-toplevel'))
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($repo)) { exit 0 }
 }
-if (-not $gitAvailable) { exit 0 }
 
 $projectKey = Get-ShortHash $rootFull.ToLowerInvariant()
 $baselinePath = Join-Path $stateDir ('DocsFreshnessCheck-baseline-' + $projectKey + '.json')
@@ -471,7 +491,11 @@ function Get-CiGreenHead {
 # Stand down only on THIS hook's own re-entry: `stop_hook_active` is set
 # for ANY gate's block, and exiting on it alone let one block silence the
 # other twelve on the same Stop.
-if ($eventName -eq 'Stop' -and (Test-StopStandDown -HookInput $hookInput -HookName 'Docs-Freshness-Check')) { exit 0 }
+if ($eventName -eq 'Stop') {
+    if (Test-StopStandDown -HookInput $hookInput -HookName 'Docs-Freshness-Check') { exit 0 }
+    $details = @(Get-SkillManifestDetails -Root $repo)
+    if ($details.Count -gt 0) { $manifestReminder = 'Skill manifests: ' + ($details -join '; ') + '. Run claude plugin validate .' }
+}
 
 try {
     $baseline = Read-JsonFile -Path $baselinePath
@@ -530,6 +554,7 @@ try {
         # Parent evidence cannot waive the changed final SHA's verification.
         [void]$lines.Add('Tested parent SHA ' + $sha7 + '; commit/push reviewed docs. New SHA UNTESTED: ONE manual final batch or exact blocker; no ancestor green.')
     }
+    if ($manifestReminder -ne '') { [void]$lines.Add($manifestReminder); $manifestReminder = '' }
     $reason = $lines.ToArray() -join "`n"
     # Record the block so THIS hook's own re-entry is recognised; another
     # gate's block must not mute it, and its own must not repeat.
@@ -564,4 +589,7 @@ catch {
 }
 }
 catch { if ($null -ne $gateReceipt) { $gateReceipt.Crashed = $true }; throw }
-finally { if ($null -ne $gateReceipt) { Complete-StopGateReceipt $gateReceipt } }
+finally {
+    if ($null -ne $gateReceipt) { Complete-StopGateReceipt $gateReceipt }
+    if ($manifestReminder -ne '') { $null = Write-HookResult -EventName 'Stop' -Kind 'advisory' -Message $manifestReminder }
+}

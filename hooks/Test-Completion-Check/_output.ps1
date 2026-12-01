@@ -32,10 +32,21 @@ $script:expiredNow = New-Object System.Collections.Generic.List[string]
 
 . (Join-Path $PSScriptRoot '_failureadmission.ps1')
 
+function Test-WorkflowVerdictLine {
+    param([string]$Line)
+    if ($Line -match '[^\x20-\x7E\t]') { return $false }
+    $marker = $Line.Trim() -replace '^#+[ \t]*', '' -replace '^\*\*(.+)\*\*$', '$1'
+    return ($marker -cmatch '^(?:DEEP DEBUG|FINAL CLOSURE):[ \t]*(?:COMPLETE|BLOCKED)$')
+}
+
 function Write-Finding {
-    param([string[]]$Lines, [bool]$Blocking, [switch]$CompletedFailure, [switch]$HasVerdict)
+    param([string[]]$Lines, [bool]$Blocking, [switch]$CompletedFailure)
     $all = New-Object System.Collections.Generic.List[string]
-    foreach ($line in $Lines) { [void]$all.Add($line) }
+    $hasVerdict = $false
+    foreach ($line in $Lines) {
+        [void]$all.Add($line)
+        if (Test-WorkflowVerdictLine $line) { $hasVerdict = $true }
+    }
     # E-05: while ::deep-debug is active, every finding also carries the exact
     # workflow verdict line with a concise reason derived from the first finding
     # line. Constant text riding an EXISTING finding - it adds no new loop path;
@@ -45,7 +56,7 @@ function Write-Finding {
     # what it says is delivered as an advisory.
     # A finding that already carries a verdict owns it: appending BLOCKED to a
     # COMPLETE advisory would state both outcomes at once.
-    if ($script:DeepDebugActive -and -not $HasVerdict) {
+    if ($script:DeepDebugActive -and -not $hasVerdict) {
         $ddReason = ''
         if (@($Lines).Count -gt 0) {
             $ddReason = ([string]$Lines[0]) -replace '^TEST COMPLETION CHECK:\s*', ''
@@ -54,8 +65,7 @@ function Write-Finding {
             if ($ddReason.Length -gt 160) { $ddReason = $ddReason.Substring(0, 160) }
         }
         if ($ddReason -eq '') { $ddReason = 'unresolved test evidence' }
-        [void]$all.Add('')
-        [void]$all.Add('DEEP DEBUG: BLOCKED (' + $ddReason + ')')
+        [void]$all.Add("`n`n# **DEEP DEBUG: BLOCKED**`n`n`n" + $ddReason)
     }
     if ($script:expiredNow.Count -gt 0) {
         [void]$all.Add('')
@@ -75,7 +85,7 @@ function Write-Finding {
     # degraded, which is what 'degraded-stop-gate' means - never a fake gate.
     # Same rule as the shared adapter: rewrite the ordinary word, never a fixed
     # protocol marker such as `DEEP DEBUG: BLOCKED`.
-    if($CompletedFailure){$message=$message -replace '(?i)\b(?<!DEEP DEBUG: )blocked\b','unverified'}
+    if($CompletedFailure){$message=$message -replace '(?i)\b(?<!(?:DEEP DEBUG|FINAL CLOSURE): )blocked\b','unverified'}
     $kind = 'advisory'
     # NEVER block a SUBAGENT. On Claude a Stop/SubagentStop `decision:block`
     # FORCES CONTINUATION: the reason arrives as the subagent's next

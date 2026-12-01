@@ -22,7 +22,7 @@ $script:SlintRoute = '.slint UI -> slint:slint + slint-docs (search/fetch) + sli
 $script:ConnectorTriggers = @(
     @{ Key = 'web'; Connector = 'Scrapling-Server'; Route = 'web search/fetch/crawl/community/Reddit -> Scrapling-Server + skill anthropic-skills:scrapling-official'
        Pattern = '(?i)(https?://|\bwww\.|\b(web ?page|website|scrape|scraping|crawl\w*|reddit|subreddit|forum)\b|\bweb[ \t]+(?:search|fetch|crawl|scrape|extract)\w*|\bcommunity[ \t]+(?:lookup|discussion|thread|search)\b)' }
-    @{ Key = 'rust-anything'; Connector = 'rust-anything'; Route = 'Rust port/rewrite -> rust-anything MCP + skill rust-anything:rust-anything (whole-app.md for full apps; 5.0.1/24 tools)'
+    @{ Key = 'rust-anything'; Connector = 'rust-anything'; Route = 'Rust port/rewrite -> rust-anything MCP + skill rust-anything:rust-anything (whole-app.md for full apps; 5.0.2/24 tools)'
        Pattern = ('(?i)(\brust-anything\b|\b(?:port\w*|rewrit\w*|migrat\w*|convert\w*|translat\w*|accelerat\w*|speed[ \t]+up)\b[^\r\n]{0,80}\b(?:to|in|into)[ \t]+rust\b|\brust[ \t]+(?:port|rewrite|migration)\b|' + $script:FaRustPortPattern + ')') }
     @{ Key = 'video'; Connector = ''; Route = 'video file -> rea-video:rea-video skill, then rea-video decompose (not ffmpeg first)'
        Pattern = '(?i)(\.(mp4|mkv|mov|avi|webm|m4v)\b|\bvideos?\b|\bclip\b|\u0648\u06cc\u062f\u06cc\u0648|\u0648\u06cc\u062f\u0626\u0648|\u0641\u06cc\u0644\u0645)' }
@@ -42,7 +42,7 @@ $script:ConnectorTriggers = @(
        Pattern = '(?i)(\bdo (?:i|we) prefer\b|\bdid we\b|\bwhat do i (?:like|prefer|use)\b|\blast time\b|\bremember\b)' }
     @{ Key = 'desktop'; Connector = 'Vercel-Labs-Agent-Desktop'; Route = 'Windows app control -> Vercel-Labs-Agent-Desktop'
        Pattern = '(?i)\b(desktop app|windows app|click (?:the|on) (?:button|menu)|open (?:the )?app|notepad|explorer\.exe|ui automation)\b' }
-    @{ Key = 'graphify'; Connector = 'Graphify-mcp'; RequiresFile = 'graphify-out\graph.json'; Route = 'docs/specs/PR graph -> Graphify-mcp (query_graph/get_section/get_pr_impact)'
+    @{ Key = 'graphify'; Connector = 'Graphify-mcp'; RequiresFile = 'graphify-out\graph.json'; Route = 'docs/specs/PR graph -> Graphify-mcp (0.9.122; query_graph/get_section/get_pr_impact)'
        Pattern = '(?i)\b(graphify|markdown|\.md\b|spec(?:s|ification)?\b|docs?\b|documentation|cross[- ]cutting|architecture|pr (?:graph|impact|triage)|triage prs?)\b' }
     @{ Key = 'code'; Connector = 'Codebase-Memory-mcp'; Route = 'code question -> Codebase-Memory-mcp'
        Pattern = '(?i)\b(where is \w+ (?:defined|used|called)|who calls|call(?:er|ee)s of|call graph|codebase|how does (?:the )?\w+ (?:function|class|module|method) work)\b' }
@@ -126,7 +126,7 @@ $script:CloudflareSkillPattern = '(?i)("skill"[ \t]*:[ \t]*"cloudflare:[A-Za-z0-
 $script:NoteScrapling = 'SCRAPLING: called before skill anthropic-skills:scrapling-official; load it first.'
 $script:NotePlaywright = 'PLAYWRIGHT: no chrome-devtools call; devtools first, else state why.'
 $script:NoteReaVideo = 'REA-VIDEO: shell lacks PYTHONIOENCODING=utf-8; set it or restart.'
-$script:NoteRustAnything = 'RUST-ANYTHING: hard-stop gate (5.0.1/24 tools); load /rust-anything:rust-anything (whole-app.md for full apps) + MCP + companion Rust skills first. Do not proceed without it; repair or stop for the user if unavailable mid-rewrite.'
+$script:NoteRustAnything = 'RUST-ANYTHING: hard-stop gate (5.0.2/24 tools); load /rust-anything:rust-anything (whole-app.md for full apps) + MCP + companion Rust skills first. Do not proceed without it; repair or stop for the user if unavailable mid-rewrite.'
 $script:NoteCloudflare = 'CLOUDFLARE: called before matching cloudflare:* skill; load it first (cloudflare:turnstile-spin for Turnstile).'
 $script:NoteSlint = 'SLINT: load slint:slint before slint-docs/slint-preview.'
 $script:NoteNumera = 'NUMERA GEN: load numera-gen:numera-gen before Numera-Gen-mcp.'

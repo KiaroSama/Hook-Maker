@@ -13,8 +13,8 @@ function Invoke-ManualWorkflowRegression {
     Check 'manual hosted validation satisfies CI baseline without automatic advice' ($r.Exit-eq0-and$r.Out-notmatch'none provides blocking project validation|Add CI on push/pull_request') $r.Out
     Check 'security posture binds ownership visibility support and full current owner' (
         $r.Out-match'global-github-automation-rules.md Sec12 FULL first: owner/visibility/plan'-and
-        $r.Out-match'Public CodeQL/Socket/Semgrep/CodeRabbit'-and
-        $r.Out-match'private Socket/Semgrep; keep existing'-and
+        $r.Out.Contains('Public: dependabot[bot], github-advanced-security[bot] (CodeQL), socket-security[bot], semgrep-code-kiarosama, coderabbitai[bot], Gitleaks workflow.')-and
+        $r.Out.Contains('Private: dependabot[bot], socket-security[bot], Gitleaks workflow; hosted Semgrep only on Sec12''s nine repos.')-and
         $r.Out-match'Graph/alerts/malware/update PRs distinct'-and
         $r.Out-match'Free-first, financial consent, privacy'-and
         $r.Out-notmatch'CodeQL optional|Optional CodeQL absent') $r.Out

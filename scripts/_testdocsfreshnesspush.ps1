@@ -147,3 +147,59 @@ Check 'without a ci-green record the block keeps today''s text (no [skip ci])' (
 $badC = New-CiScenario 'BadDashC'
 $rBadC = Fire -HookPath $badC.Hook.Script -Cwd $badC.Repo -EventName 'PreToolUse' -LocalAppData $badC.Hook.LocalAppData -Command 'git -C "a|b" push' -Exe 'powershell'
 Check 'git -C with a character no path can hold exits cleanly on 5.1' ($rBadC.Exit -eq 0 -and $rBadC.Out -notmatch 'deny') ('exit=' + $rBadC.Exit + ' ' + $rBadC.Err)
+
+Write-Host '--- Skill manifests: persistent publication gate and Stop reminder ---' -ForegroundColor Cyan
+$skill = New-PushScenario 'SkillManifests'
+$r = Invoke-PushAttempt $skill
+Check 'non-skill repository is unaffected' ($r.Exit -eq 0 -and $r.Out -eq '' -and $r.Err -eq '') $r.Out
+$nested = Join-Path $skill.Repo 'skills/example'
+[void][IO.Directory]::CreateDirectory($nested)
+Write-Utf8 (Join-Path $nested 'SKILL.md') '# Example skill'
+$manifests = @('.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', '.cursor-plugin/plugin.json',
+    '.codex-plugin/plugin.json', '.antigravity-plugin/plugin.json', '.agents/plugins/marketplace.json')
+foreach ($relative in $manifests) {
+    $file = Join-Path $skill.Repo $relative
+    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $file))
+    if ($relative -ne '.claude-plugin/marketplace.json') { Write-Utf8 $file '{"version":"1.0.0"}' }
+}
+foreach ($command in @('git push', 'git push', 'git tag v1.0.0', 'git tag -a -m "release" v1.0.0', 'git tag -s v1.0.0', 'git tag -f v1.0.0')) {
+    $r = Invoke-PushAttempt $skill -Command $command -Cwd $nested
+    Check ('missing manifest denies ' + $command) (
+        $r.Exit -eq 0 -and $r.Out -match '"permissionDecision":"deny"' -and $r.Out -match '\.claude-plugin/marketplace\.json missing' -and
+        $r.Out.Contains('Run claude plugin validate .') -and
+        $r.Out.Contains('Revayat-Comic-Skill failed to install because .claude-plugin/marketplace.json was missing.')) ($r.Out + $r.Err)
+}
+foreach ($command in @('git tag', 'git tag -l', 'git tag --list v*', 'git tag -v v1.0.0', 'git tag --verify v1.0.0', 'git tag -d v1.0.0', 'git tag --delete v1.0.0', 'git tag -h', 'git tag --help')) {
+    $r = Invoke-PushAttempt $skill -Command $command
+    Check ('tag list, verify, delete or help passes through: ' + $command) ($r.Exit -eq 0 -and $r.Out -eq '' -and $r.Err -eq '') ($r.Out + $r.Err)
+}
+$r = Fire -HookPath $skill.Hook.Script -Cwd $skill.Repo -EventName 'Stop' -LocalAppData $skill.Hook.LocalAppData -Client claude
+Check 'Stop advises on missing manifests even without outgoing commits' ($r.Out -match 'Skill manifests:.*\.claude-plugin/marketplace\.json missing' -and $r.Out -notmatch '"decision"') ($r.Out + $r.Err)
+$market = Join-Path $skill.Repo '.claude-plugin/marketplace.json'
+Write-Utf8 $market '{broken'
+$r = Invoke-PushAttempt $skill
+Check 'malformed marketplace JSON is denied' ($r.Out -match '"permissionDecision":"deny"' -and $r.Out -match 'marketplace\.json invalid JSON') $r.Out
+Write-Utf8 $market '{"metadata":{"version":"1.0.0"}}'
+$r = Invoke-PushAttempt $skill
+Check 'marketplace metadata alone does not supply the required version' ($r.Out -match '"permissionDecision":"deny"' -and $r.Out -match 'marketplace\.json missing version') $r.Out
+Write-Utf8 $market '{"version":"1.0.0","metadata":{"version":"1.0.0"},"plugins":[{"version":"1.0.0"},{"version":"2.0.0"}]}'
+$r = Invoke-PushAttempt $skill
+Check 'conflicting versions in one marketplace are denied with field names' ($r.Out -match '"permissionDecision":"deny"' -and $r.Out -match 'plugins\[1\]\.version=2\.0\.0' -and $r.Out -match 'marketplace\.json:version=1\.0\.0') $r.Out
+Write-Utf8 $market '{"plugins":[{"version":"1.0.0"}]}'
+Write-Utf8 (Join-Path $skill.Repo '.cursor-plugin/plugin.json') '{"version":"2.0.0"}'
+$r = Invoke-PushAttempt $skill
+Check 'one out-of-sync plugin file denies with the exact version' ($r.Out -match '"permissionDecision":"deny"' -and $r.Out -match '\.cursor-plugin/plugin\.json:version=2\.0\.0') $r.Out
+Write-Utf8 (Join-Path $skill.Repo '.cursor-plugin/plugin.json') '{"version":"1.0.0"}'
+Write-Utf8 (Join-Path $skill.Repo 'Cargo.toml') "[package]`nversion = `"2.0.0`" # mismatch`n[workspace.package]`nversion = `"1.0.0`""
+Write-Utf8 (Join-Path $skill.Repo 'package.json') '{"version":"3.0.0"}'
+$r = Invoke-PushAttempt $skill
+Check 'Cargo package and npm version mismatches are both named' (
+    $r.Out -match '"permissionDecision":"deny"' -and $r.Out -match 'Cargo\.toml:\[package\]\.version=2\.0\.0' -and $r.Out -match 'package\.json:version=3\.0\.0') $r.Out
+Write-Utf8 (Join-Path $skill.Repo 'Cargo.toml') "[package]`nversion = `"1.0.0`"`n[workspace.package]`nversion = `"9.9.9`""
+Write-Utf8 (Join-Path $skill.Repo 'package.json') '{"version":"1.0.0"}'
+Write-Utf8 (Join-Path $skill.Repo 'SKILL.md') '# Root skill'
+Remove-Item -LiteralPath (Join-Path $nested 'SKILL.md')
+$r = Invoke-PushAttempt $skill
+Check 'root skill with six synced manifests, Cargo and npm versions can push' ($r.Exit -eq 0 -and $r.Out -eq '' -and $r.Err -eq '') ($r.Out + $r.Err)
+$r = Invoke-PushAttempt $skill -Command 'git tag v1.0.0'
+Check 'a synced skill can create a tag' ($r.Exit -eq 0 -and $r.Out -eq '' -and $r.Err -eq '') ($r.Out + $r.Err)
