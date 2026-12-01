@@ -45,15 +45,14 @@ function Get-SkillManifestDetails {
             }
             elseif ($null -ne $version) { [void]$problems.Add($relative + ':' + $field + ' invalid version') }
         }
+        if (-not $hasVersion) { [void]$problems.Add($relative + ' missing version') }
         if ($relative.EndsWith('/marketplace.json')) {
             $metadataVersion = Get-Field (Get-Field $manifest 'metadata') 'version'
             if ($metadataVersion -is [string] -and -not [string]::IsNullOrWhiteSpace($metadataVersion)) {
                 $versions[$relative + ':metadata.version'] = $metadataVersion
-                $hasVersion = $true
             }
             elseif ($null -ne $metadataVersion) { [void]$problems.Add($relative + ':metadata.version invalid version') }
         }
-        if (-not $hasVersion) { [void]$problems.Add($relative + ' missing version') }
     }
 
     $cargo = Join-Path $Root 'Cargo.toml'

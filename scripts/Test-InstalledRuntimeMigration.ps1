@@ -121,6 +121,9 @@ foreach ($fixtureHook in @($HookName, 'Git-Sync-Check', 'Skills-Check', 'Rules-C
     $dir = Join-Path $FixtureHooksDir $fixtureHook
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
     Set-Content -LiteralPath (Join-Path $dir ($fixtureHook + '.ps1')) -Value "# fixture hook`nexit 0`n" -Encoding UTF8
+    if ($fixtureHook -ceq 'Docs-Freshness-Check') {
+        Set-Content -LiteralPath (Join-Path $dir '_skillmanifests.ps1') -Value "# fixture companion`n" -Encoding UTF8
+    }
     # An .env.example is what makes a hook folder a PACKAGE, which is the shape
     # every shipped hook has and the shape the install plan walks.
     Set-Content -LiteralPath (Join-Path $dir '.env.example') -Value "COOLDOWN_MINUTES=45`n" -Encoding UTF8
