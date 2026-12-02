@@ -432,7 +432,7 @@ function Invoke-McpV103Regression {
     Check 'V95 mid-turn PreToolUse: rust-anything call before skill emits V102 hard-stop additionalContext immediately' (
         $r.Out -match 'additionalContext' -and $r.Out -match 'RUST-ANYTHING: hard-stop gate' -and
         $r.Out -match '/rust-anything:rust-anything' -and $r.Out -match 'companion Rust skills' -and
-        $r.Out -match 'Do not proceed without it' -and $r.Out -match 'repair or stop for the user') $r.Out
+        $r.Out -match '24 tools' -and $r.Out -match 'Repair or stop if unavailable') $r.Out
     $r = Fire -HookPath $McpHook -Cwd $mcpV95 -RawStdin (New-StopStdin -Cwd $mcpV95 -Transcript $tRaMcpNoSkill -SessionId 'ra-mid')
     Check 'V95 mid-turn PreToolUse suppresses duplicate Stop pairing notice in same session' ($r.Out -notmatch 'RUST-ANYTHING:') $r.Out
     $r = Fire -HookPath $McpHook -Cwd $mcpV95 -RawStdin (New-StopStdin -Cwd $mcpV95 -Transcript $tRaMcpNoSkill -SessionId 'ra-stoppair')

@@ -183,7 +183,7 @@ if ($tokens.Count -gt 0 -or $isRustTargetPort -or $isNonRustCodePort) {
             if ($identitySignal -le 0) { continue }
             $s = Get-SkillMatchScore -Leaf $p.Leaf -Name $p.Name -Description $p.Description
         }
-        if ($s -gt 0) { [void]$installedMatches.Add([pscustomobject]@{ Name = [string]$p.Invocation; Score = $s; Where = [string]$p.Source; Path = $p.Path; InstallationKey = [string](Get-Field $p 'InstallationKey') }) }
+        if ($s -gt 0) { [void]$installedMatches.Add([pscustomobject]@{ Name = [string]$p.Invocation; Score = $s; Where = [string]$p.Source; Path = $p.Path; InstallationKey = [string](Get-Field $p 'InstallationKey'); Version = [string]$p.Version }) }
     }
     foreach ($l in $index.Library) {
         # Already available somewhere: importing it again is noise, and
