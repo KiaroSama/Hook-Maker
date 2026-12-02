@@ -59,6 +59,8 @@ function Get-UninstallStateLeaves {
     $safeName=[regex]::Replace($Name,'[^A-Za-z0-9]+','')
     $leaves.Add("StopBlock-$safeName-$key.txt")
     if($Name-eq'Rules-Check'){
+        $leaves.Add("RulesCheck-typescript-$key.json")
+        $leaves.Add("RulesCheck-typescript-$key.json.lock")
         foreach($client in @('claude','codex')){
             foreach($prefix in @('RulesCheck','RulesCheck-close','RulesCheck-dd')){$leaves.Add("$prefix-$client-$key.txt")}
             $leaves.Add("RulesCheck-research-$client-$key.claims.json")

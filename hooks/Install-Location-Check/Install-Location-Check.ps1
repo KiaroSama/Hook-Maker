@@ -49,7 +49,7 @@ function Get-InstallStateDirectory {
 # The advisory lines for one command. Separated from the event plumbing so the
 # tests can drive it in-process with the seams in _physicalpath.ps1 set.
 function Get-InstallAdvisories {
-    param([string[]]$Tokens, [string]$ProjectRoot, [string]$SessionId, [string]$StateDirectory)
+    param([string[]]$Tokens, [string]$ProjectRoot, [string]$SessionId, [string]$StateDirectory, [switch]$MultiBinaryReason)
     $sessionKey = Get-ShortHash ($SessionId.ToLowerInvariant())
     $seenPath = Join-Path $StateDirectory ('InstallLocation-' + $sessionKey + '.txt')
     $cachePath = Join-Path $StateDirectory ('InstallLocation-query-' + $sessionKey + '.txt')
@@ -72,8 +72,9 @@ function Get-InstallAdvisories {
         else { [void]$split.Add($token) }
     }
     $Tokens = $split.ToArray()
+    $stagedExe = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
     foreach ($segment in @(Split-CommandSegments -Tokens $Tokens)) {
-        foreach ($warn in @(Get-SegmentPolicyWarnings -Tokens @($segment))) {
+        foreach ($warn in @(Get-SegmentPolicyWarnings -Tokens @($segment) -ProjectRoot $ProjectRoot -StagedExe $stagedExe -MultiBinaryReason:$MultiBinaryReason)) {
             $warningId = if ($warn.Key -like 'cargo-*') { $warn.Key + '|' + $warn.Message } else { $warn.Key }
             $wfp = Get-ShortHash (($SessionId + '|policy|' + $warningId).ToLowerInvariant())
             if ($seen.Contains($wfp)) { continue }
@@ -154,7 +155,9 @@ try {
         $script:InstallLocationQueryTimeout = $timeout
     }
 
-    $lines = @(Get-InstallAdvisories -Tokens $tokens -ProjectRoot $projectRoot -SessionId $sessionId -StateDirectory (Get-InstallStateDirectory))
+    $description = [string](Get-Field $toolInput 'description')
+    $hasBinaryReason = $description -match '(?im)^Multi-binary reason:[ \t]*\S'
+    $lines = @(Get-InstallAdvisories -Tokens $tokens -ProjectRoot $projectRoot -SessionId $sessionId -StateDirectory (Get-InstallStateDirectory) -MultiBinaryReason:$hasBinaryReason)
     if ($lines.Count -gt 0) {
         $null = Write-HookResult -EventName 'PreToolUse' -Kind 'advisory' -Message ($lines -join "`n")
     }

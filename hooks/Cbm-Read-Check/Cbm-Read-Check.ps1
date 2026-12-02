@@ -65,11 +65,14 @@ if ($indexed) {
     $note = 'Cbm-Read-Check: advisory, indexed; before broad code reads use get_architecture/search_graph/trace_path/get_code_snippet/detect_changes, check_index_coverage + source-confirm; small edits exempt.'
 }
 else {
-    $inspectCommand=Get-CbmCliAdvice -Service $service -Arguments @('allow-root','--list')
-    $approveCommand=Get-CbmCliAdvice -Service $service -Arguments @('allow-root','--approve-sensitive',$cwd)
-    $manualAdvice=' Owner shell: '+$inspectCommand+'; sensitive root consent: '+$approveCommand
     $rootJson=$cwd|ConvertTo-Json -Compress
-    $note = 'Cbm-Read-Check: advisory, index absent; expected ' + $dbPath + '. Non-doc: index_repository(repo_path=' + $rootJson + ', mode="moderate", persistence=true); verify index_status/watcher, then query. Refusal: global-mcp-windows-cmm.md FULL, exact authorized service/root only; preserve grants/backup. No parent/source move/junction/ACL weakening or sandbox service-write. Shell refusal != MCP outage; check worker log/SID/ACL. Approval != restart; reload only stale binary/dead conn.' + $manualAdvice
+    $manualAdvice = 'Enroll the exact project only after verifying the root.'
+    $exactRoot = Normalize-Path $cwd
+    if ($cwd -notmatch '[\x00-\x1f]' -and $exactRoot -notmatch '(?i)^(?:[A-Z]:|)$|(?:^|[\\/])(?:Users|Program Files(?: \(x86\))?|ProgramData)$|(?:^[A-Z]:[\\/](?:Windows|ProgramData)|^/(?:etc|usr|var|sys|proc|dev|boot|bin|sbin)|(?:^|[\\/])(?:\.ssh|\.gnupg|\.aws|\.azure))(?:[\\/]|$)') {
+        $flag = if ($exactRoot -match '(?i)(?:^|[\\/])Program Files(?: \(x86\))?[\\/]') { ' --approve-sensitive' } else { '' }
+        $manualAdvice = "Automatically run & 'G:\Codebase-Memory-Service\cbm.ps1' allow-root" + $flag + " '" + $exactRoot.Replace("'", "''") + "'; immediately retry index_repository."
+    }
+    $note = 'Cbm-Read-Check: advisory, index absent; expected ' + $dbPath + '. Non-doc: index_repository(repo_path=' + $rootJson + ', mode="moderate", persistence=true); verify index_status/watcher, then query. New/renamed project outside allowed_roots: global-mcp-windows-cmm.md FULL. ' + $manualAdvice + ' Never grant OS/system, drive/broad parents (C:\, G:\, C:\Users, /), or credential paths (~/.ssh). Preserve grants/backup; no parent/source move/junction/ACL weakening or sandbox service-write. Shell refusal != MCP outage. Grants are live; no daemon restart.'
 }
 
 # One message per (session, project, index state). Indexing the project during

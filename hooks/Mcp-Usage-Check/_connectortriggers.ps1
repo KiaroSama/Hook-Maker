@@ -18,11 +18,14 @@ $script:FaRustPortPattern = '(?:' +
     ')[^\r\n]{0,80}' + (-join [char[]]@(0x0628,0x0647)) + '[ \t]+(?:' +
     (-join [char[]]@(0x0631,0x0627,0x0633,0x062A)) + '|rust\b)'
 
+$script:FastAnythingPromptPattern = '(?i)\bfast-anything\b|\b(?:profil\w*|accelerat\w*|optimi[sz]\w*|speed[ \t]+up|port\w*)\b[^.\r\n]{0,100}\b(?:hot[- ]?path|hot(?:test)?[ \t]+(?:pure[ \t]+)?functions?|hotspots?|pure[ \t]+functions?)\b'
 $script:SlintRoute = '.slint UI -> slint:slint + slint-docs (search/fetch) + slint-preview (check_slint)'
 $script:ConnectorTriggers = @(
     @{ Key = 'web'; Connector = 'Scrapling-Server'; Route = 'web search/fetch/crawl/community/Reddit -> Scrapling-Server + skill anthropic-skills:scrapling-official'
        Pattern = '(?i)(https?://|\bwww\.|\b(web ?page|website|scrape|scraping|crawl\w*|reddit|subreddit|forum)\b|\bweb[ \t]+(?:search|fetch|crawl|scrape|extract)\w*|\bcommunity[ \t]+(?:lookup|discussion|thread|search)\b)' }
-    @{ Key = 'rust-anything'; Connector = 'rust-anything'; Route = 'Rust port/rewrite -> rust-anything MCP + skill rust-anything:rust-anything (whole-app.md for full apps; 5.0.2/24 tools)'
+    @{ Key = 'fast-anything'; Connector = 'fast-anything'; Route = 'Hot pure functions (>2% runtime) in non-Rust apps -> fast-anything MCP (8 tools) + fast-anything:fast-anything'
+       Pattern = $script:FastAnythingPromptPattern }
+    @{ Key = 'rust-anything'; Connector = 'rust-anything'; Route = 'Rust port/rewrite -> rust-anything MCP + skill rust-anything:rust-anything (24 tools; whole-app.md for full apps)'
        Pattern = ('(?i)(\brust-anything\b|\b(?:port\w*|rewrit\w*|migrat\w*|convert\w*|translat\w*|accelerat\w*|speed[ \t]+up)\b[^\r\n]{0,80}\b(?:to|in|into)[ \t]+rust\b|\brust[ \t]+(?:port|rewrite|migration)\b|' + $script:FaRustPortPattern + ')') }
     @{ Key = 'video'; Connector = ''; Route = 'video file -> rea-video:rea-video skill, then rea-video decompose (not ffmpeg first)'
        Pattern = '(?i)(\.(mp4|mkv|mov|avi|webm|m4v)\b|\bvideos?\b|\bclip\b|\u0648\u06cc\u062f\u06cc\u0648|\u0648\u06cc\u062f\u0626\u0648|\u0641\u06cc\u0644\u0645)' }
@@ -40,9 +43,9 @@ $script:ConnectorTriggers = @(
        Pattern = '(?i)\b(library|framework|sdk|api)\b' }
     @{ Key = 'memory'; Connector = 'Synapse'; Route = 'what you prefer / did we -> Synapse memory_retrieve'
        Pattern = '(?i)(\bdo (?:i|we) prefer\b|\bdid we\b|\bwhat do i (?:like|prefer|use)\b|\blast time\b|\bremember\b)' }
-    @{ Key = 'desktop'; Connector = 'Vercel-Labs-Agent-Desktop'; Route = 'Windows app control -> Vercel-Labs-Agent-Desktop'
+    @{ Key = 'desktop'; Connector = 'Vercel-Labs-Agent-Desktop'; Route = 'Desktop app control -> Vercel-Labs-Agent-Desktop (semantic_api)'
        Pattern = '(?i)\b(desktop app|windows app|click (?:the|on) (?:button|menu)|open (?:the )?app|notepad|explorer\.exe|ui automation)\b' }
-    @{ Key = 'graphify'; Connector = 'Graphify-mcp'; RequiresFile = 'graphify-out\graph.json'; Route = 'docs/specs/PR graph -> Graphify-mcp (0.9.122; query_graph/get_section/get_pr_impact)'
+    @{ Key = 'graphify'; Connector = 'Graphify-mcp'; RequiresFile = 'graphify-out\graph.json'; Route = 'docs/specs/PR graph -> Graphify-mcp (query_graph/get_section/get_pr_impact)'
        Pattern = '(?i)\b(graphify|markdown|\.md\b|spec(?:s|ification)?\b|docs?\b|documentation|cross[- ]cutting|architecture|pr (?:graph|impact|triage)|triage prs?)\b' }
     @{ Key = 'code'; Connector = 'Codebase-Memory-mcp'; Route = 'code question -> Codebase-Memory-mcp'
        Pattern = '(?i)\b(where is \w+ (?:defined|used|called)|who calls|call(?:er|ee)s of|call graph|codebase|how does (?:the )?\w+ (?:function|class|module|method) work)\b' }
@@ -79,18 +82,24 @@ function Get-ConnectorTriggerLine {
     $routes = New-Object System.Collections.Generic.List[string]
     foreach ($t in $script:ConnectorTriggers) {
         if (-not (Test-TriggerApplicable -Trigger $t -DisabledServers $DisabledServers -ProjectRoot $ProjectRoot)) { continue }
-        if ($Prompt -match $t.Pattern) { [void]$routes.Add($t.Route) }
+        if (Test-ConnectorPromptMatch -Trigger $t -Prompt $Prompt) { [void]$routes.Add($t.Route) }
         if ($routes.Count -ge 2) { break }
     }
     if ($routes.Count -eq 0) { return '' }
     return ('CONNECTORS first: ' + ($routes -join '; ') + '.')
 }
 
+function Test-ConnectorPromptMatch {
+    param($Trigger, [string]$Prompt)
+    if ($Trigger.Key -eq 'rust-anything' -and $Prompt -match $script:FastAnythingPromptPattern -and $Prompt -notmatch '(?i)\brust-anything\b|\b(?:rewrite|port)\b[^.\r\n]{0,60}\b(?:entire|whole|full)\s+(?:app|module|project|service)\b') { return $false }
+    return ($Prompt -match $Trigger.Pattern)
+}
+
 # Classes matched, for the Stop half: comma list of keys, '' when none.
 function Get-ConnectorTriggerKeys {
     param([AllowEmptyString()][string]$Prompt, $DisabledServers = $null, [string]$ProjectRoot = '')
     if ([string]::IsNullOrWhiteSpace($Prompt)) { return '' }
-    $keys = @($script:ConnectorTriggers | Where-Object { (Test-TriggerApplicable -Trigger $_ -DisabledServers $DisabledServers -ProjectRoot $ProjectRoot) -and ($Prompt -match $_.Pattern) } | ForEach-Object { $_.Key })
+    $keys = @($script:ConnectorTriggers | Where-Object { (Test-TriggerApplicable -Trigger $_ -DisabledServers $DisabledServers -ProjectRoot $ProjectRoot) -and (Test-ConnectorPromptMatch -Trigger $_ -Prompt $Prompt) } | ForEach-Object { $_.Key })
     return ($keys -join ',')
 }
 
@@ -117,6 +126,8 @@ $script:ScraplingSkillPattern = '(?i)("skill"[ \t]*:[ \t]*"[A-Za-z0-9_.\-]*:?scr
 $script:PlaywrightCallPattern = '(?i)"(?:name|tool_name)"[ \t]*:[ \t]*"mcp__(?:plugin_[A-Za-z0-9_.\-]*_)?playwright__'
 $script:DevtoolsCallPattern = '(?i)"(?:name|tool_name)"[ \t]*:[ \t]*"mcp__[A-Za-z0-9_.\-]*chrome[-_]?devtools[A-Za-z0-9_.\-]*__'
 $script:ReaVideoCallPattern = '(?i)"command"[ \t]*:[ \t]*"(?:\\.|[^"\\])*\brea-video(?:\.exe)?\b(?:\\.|[^"\\])*"'
+$script:FastAnythingCallPattern = '(?i)"(?:name|tool_name)"[ \t]*:[ \t]*"mcp__(?:plugin_[A-Za-z0-9_.\-]*_)?fast[-_]?anything__'
+$script:FastAnythingSkillPattern = '(?i)"skill"\s*:\s*"(?:fast-anything:)?fast-anything"|"file_path"\s*:\s*"(?:\\.|[^"\\])*fast-anything(?:\\.|[^"\\])*SKILL\.md"'
 $script:RustAnythingCallPattern = '(?i)"(?:name|tool_name)"[ \t]*:[ \t]*"mcp__(?:plugin_[A-Za-z0-9_.\-]*_)?rust[-_]?anything__'
 $script:RustAnythingSkillPattern = '(?i)("skill"[ \t]*:[ \t]*"[A-Za-z0-9_.\-]*:?rust-anything"|"file_path"[ \t]*:[ \t]*"(?:\\.|[^"\\])*rust-anything(?:\\.|[^"\\])*(?:SKILL|whole-app)\.md")'
 $script:RustAnythingCliPattern = '(?i)"command"[ \t]*:[ \t]*"(?:\\.|[^"\\])*\brust-anything(?:\.exe)?\b(?!(?:\\.|[^"\\])*\b(?:setup|--help|-h)\b)(?:\\.|[^"\\])*"'
@@ -126,7 +137,8 @@ $script:CloudflareSkillPattern = '(?i)("skill"[ \t]*:[ \t]*"cloudflare:[A-Za-z0-
 $script:NoteScrapling = 'SCRAPLING: called before skill anthropic-skills:scrapling-official; load it first.'
 $script:NotePlaywright = 'PLAYWRIGHT: no chrome-devtools call; devtools first, else state why.'
 $script:NoteReaVideo = 'REA-VIDEO: shell lacks PYTHONIOENCODING=utf-8; set it or restart.'
-$script:NoteRustAnything = 'RUST-ANYTHING: hard-stop gate (5.0.2/24 tools); load /rust-anything:rust-anything (whole-app.md for full apps) + MCP + companion Rust skills first. Do not proceed without it; repair or stop for the user if unavailable mid-rewrite.'
+$script:NoteRustAnything = 'RUST-ANYTHING: hard-stop gate (24 tools); load /rust-anything:rust-anything (whole-app.md for full apps) + MCP + companion Rust skills first. Repair or stop if unavailable.'
+$script:NoteFastAnything = 'FAST-ANYTHING: load fast-anything:fast-anything before the MCP call.'
 $script:NoteCloudflare = 'CLOUDFLARE: called before matching cloudflare:* skill; load it first (cloudflare:turnstile-spin for Turnstile).'
 $script:NoteSlint = 'SLINT: load slint:slint before slint-docs/slint-preview.'
 $script:NoteNumera = 'NUMERA GEN: load numera-gen:numera-gen before Numera-Gen-mcp.'
@@ -170,6 +182,8 @@ function Get-ConnectorPairingNotes {
     }
     $pw = [regex]::Match($RawText, $script:PlaywrightCallPattern)
     if ($pw.Success -and -not [regex]::IsMatch($RawText, $script:DevtoolsCallPattern)) { [void]$notes.Add($script:NotePlaywright) }
+    $fa = [regex]::Match($RawText, $script:FastAnythingCallPattern)
+    if ($fa.Success -and $RawText.Substring(0, $fa.Index) -notmatch $script:FastAnythingSkillPattern) { [void]$notes.Add($script:NoteFastAnything) }
     $ra = [regex]::Match($RawText, $script:RustAnythingCallPattern)
     if ($ra.Success) {
         $raSkill = [regex]::Match($RawText, $script:RustAnythingSkillPattern)
@@ -197,11 +211,17 @@ function Get-ConnectorPreToolNotes {
     elseif ($ToolName -match '(?i)^mcp__(?:plugin_[A-Za-z0-9_.\-]*_)?playwright__' -and $RawText -notmatch $script:DevtoolsCallPattern) {
         [void]$notes.Add($script:NotePlaywright)
     }
+    elseif ($ToolName -match '(?i)^mcp__(?:plugin_[A-Za-z0-9_.\-]*_)?fast[-_]?anything__' -and $RawText -notmatch $script:FastAnythingSkillPattern) {
+        [void]$notes.Add($script:NoteFastAnything)
+    }
     elseif ($ToolName -match '(?i)^mcp__(?:plugin_[A-Za-z0-9_.\-]*_)?rust[-_]?anything__' -and $RawText -notmatch $script:RustAnythingSkillPattern) {
         [void]$notes.Add($script:NoteRustAnything)
     }
     elseif ($ToolName -match '(?i)^mcp__(?:plugin_cloudflare_cloudflare|cloudflare)__' -and $RawText -notmatch $script:CloudflareSkillPattern) {
         [void]$notes.Add($script:NoteCloudflare)
+    }
+    elseif ($ToolName -match $script:AgentDesktopToolPattern) {
+        [void]$notes.Add((Get-DesktopPreToolNote -ToolName $ToolName -ToolInput $ToolInput))
     }
     elseif ($ToolName -match '(?i)^(?:mcp__[A-Za-z0-9_.\-]*computer[-_]?use[A-Za-z0-9_.\-]*__[A-Za-z0-9_.\-]+|computer)$' -and
             $RawText -notmatch $script:AgentDesktopPattern -and -not [string]::IsNullOrEmpty($script:DesktopRouteMessage)) {
@@ -211,7 +231,7 @@ function Get-ConnectorPreToolNotes {
         $fp = [string](Get-Field $ToolInput 'file_path')
         if ($fp -ne '' -and $fp -notmatch '(?i)(?:^|[\\/])(?:\.ai|specs|\.specify|\.claude|\.codex|plans|\.ignoreme)(?:[\\/]|$)') {
             if ($fp -match '(?i)\.(md|mdx|txt|rst|html)$' -and $RawText -notmatch '(?i)"skill"[ \t]*:[ \t]*"[A-Za-z0-9_.\-]*:?(?:humanizer|persian|great-russian)"') {
-                [void]$notes.Add('VOICE: load humanizer:humanizer, anthropic-skills:persian, or anthropic-skills:great-russian before prose.')
+                [void]$notes.Add('VOICE: humanizer:humanizer; Persian: anthropic-skills:persian + persian-writing:persian-writing; Russian: anthropic-skills:great-russian.')
             }
         }
     }

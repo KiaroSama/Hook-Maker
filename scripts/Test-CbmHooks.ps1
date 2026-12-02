@@ -166,7 +166,21 @@ try {
     $indexNote = [string](($r.Out | ConvertFrom-Json).hookSpecificOutput.additionalContext)
     Check 'read: an unindexed project is told to index once, with the real path' (
         $indexNote -match '^Cbm-Read-Check: advisory, index absent' -and $indexNote.Contains('index_repository(repo_path=' + ($proj | ConvertTo-Json -Compress)) -and
-        $indexNote.Contains('global-mcp-windows-cmm.md FULL')) $r.Out
+        $indexNote.Contains('global-mcp-windows-cmm.md FULL') -and
+        $indexNote.Contains("Automatically run & 'G:\Codebase-Memory-Service\cbm.ps1' allow-root") -and
+        $indexNote.Contains("'" + $proj.Replace("'", "''") + "'; immediately retry index_repository.") -and
+        $indexNote.Contains('Never grant OS/system, drive/broad parents (C:\, G:\, C:\Users, /), or credential paths (~/.ssh).')) $r.Out
+
+    $sensitiveParent = Join-Path $Work 'Program Files'
+    $sensitiveRoot = Join-Path $sensitiveParent 'renamed project'
+    [void][IO.Directory]::CreateDirectory($sensitiveRoot)
+    $r = Invoke-CbmHook 'Cbm-Read-Check\Cbm-Read-Check.ps1' @{ hook_event_name = 'SessionStart'; cwd = $sensitiveRoot; session_id = 'cbm-sensitive' } $cache
+    $indexNote = [string](($r.Out | ConvertFrom-Json).hookSpecificOutput.additionalContext)
+    Check 'read: sensitive exact project adds the allow-root flag' (
+        $indexNote.Contains("allow-root --approve-sensitive '" + $sensitiveRoot + "'; immediately retry index_repository.")) $r.Out
+    $r = Invoke-CbmHook 'Cbm-Read-Check\Cbm-Read-Check.ps1' @{ hook_event_name = 'SessionStart'; cwd = $sensitiveParent; session_id = 'cbm-broad' } $cache
+    Check 'read: never suggests enrolling the broad parent itself' (
+        $r.Out -match 'Never grant OS/system' -and $r.Out -notmatch 'cbm\.ps1') $r.Out
 
     $dbPath = Get-CbmProjectDbPath -ProjectRoot $proj -CacheDir $cache
     [System.IO.File]::WriteAllText($dbPath, 'x')

@@ -102,7 +102,9 @@ $faRustPortSkill = '(?:' +
     (-join [char[]]@(0x0634,0x062A,0x0627,0x0628)) +
     ')[^\r\n]{0,80}' + (-join [char[]]@(0x0628,0x0647)) + '[ \t]+(?:' +
     (-join [char[]]@(0x0631,0x0627,0x0633,0x062A)) + '|rust\b)'
+$isHotPathPort = $promptForMatching -match '(?i)\bfast-anything\b|\b(?:profil\w*|accelerat\w*|optimi[sz]\w*|speed[ \t]+up|port\w*)\b[^.\r\n]{0,100}\b(?:hot[- ]?path|hot(?:test)?[ \t]+(?:pure[ \t]+)?functions?|hotspots?|pure[ \t]+functions?)\b'
 $isRustTargetPort = ($promptForMatching -match ('(?i)(\brust-anything\b|\b(?:port\w*|rewrit\w*|migrat\w*|convert\w*|translat\w*|accelerat\w*|speed[ \t]+up)\b[^\r\n]{0,80}\b(?:to|in|into)[ \t]+rust\b|\brust[ \t]+(?:port|rewrite|migration)\b|' + $faRustPortSkill + ')'))
+if ($isHotPathPort -and $promptForMatching -notmatch '(?i)\brust-anything\b|\b(?:rewrite|port)\b[^.\r\n]{0,60}\b(?:entire|whole|full)\s+(?:app|module|project|service)\b') { $isRustTargetPort = $false }
 $isNonRustCodePort = (-not $isRustTargetPort) -and ($promptForMatching -match '(?i)(\btranslate-programming-language\b|\b(?:port\w*|rewrit\w*|migrat\w*|convert\w*|translat\w*)\b[^\r\n]{0,80}\b(?:to|into)[ \t]+(?:python|typescript|javascript|node(?:\.js)?|go|golang|java|kotlin|swift|c#|csharp|dotnet|c\+\+|cpp|ruby|php|dart)\b)')
 
 $installedMatches = New-Object System.Collections.Generic.List[object]
@@ -116,7 +118,11 @@ if ($tokens.Count -gt 0 -or $isRustTargetPort -or $isNonRustCodePort) {
             $explicitPat = '(?i)(?:^|\s)/' + [regex]::Escape($entryName) + '(?:\b|$)'
             if ($promptForMatching -notmatch $explicitPat) { continue }
         }
-        if ($entryName -ieq 'rust-anything') {
+        if ($entryName -ieq 'fast-anything') {
+            if (-not $isHotPathPort) { continue }
+            $s = 12
+        }
+        elseif ($entryName -ieq 'rust-anything') {
             if (-not $isRustTargetPort) { continue }
             $s = 12
         }
@@ -153,6 +159,17 @@ if ($tokens.Count -gt 0 -or $isRustTargetPort -or $isNonRustCodePort) {
             if ($isRustTargetPort -or (-not $isNonRustCodePort -and $promptForMatching -notmatch '(?i)\bprogramming[- ]language\b')) { continue }
             $s = [math]::Max(10, (Get-SkillMatchScore -Leaf $p.Leaf -Name $p.Name -Description $p.Description))
         }
+        elseif ($pLeaf -ieq 'fast-anything') {
+            if (-not $isHotPathPort) { continue }
+            $s = 12
+        }
+        elseif ($p.Invocation -eq 'persian-writing:persian-writing' -and $promptForMatching -match '(?i)\b(?:persian|farsi)\b[^.\r\n]{0,48}\b(?:text|(?:bot |ui )?copy|prose|doc(?:ument)?s?|writ\w*|translat\w*)\b|[\u0600-\u06ff]{3}[^\r\n]{0,30}[\u0600-\u06ff]{3}') {
+            $s = 12
+        }
+        elseif ($p.Invocation -eq 'numera-comic-builder:numera-comic-builder' -and
+                $promptForMatching -match '(?i)\b(?:adapt|turn|convert)\w*\b[^.\r\n]{0,100}\b(?:into|to)\s+(?:an?\s+)?(?:english\s+)?(?:comic|manga|webtoon)\b') {
+            $s = 12
+        }
         elseif ($p.Invocation -eq 'numera-comic-colorizer:numera-comic-colorizer' -and
                 $promptForMatching -match '(?i)\bcolori[sz]\w*\b[^\r\n]{0,80}\b(?:comics?|manga|manhwa|manhua)\b|\b(?:comics?|manga|manhwa|manhua)\b[^\r\n]{0,80}\bcolori[sz]\w*\b') {
             $s = 12
@@ -166,7 +183,7 @@ if ($tokens.Count -gt 0 -or $isRustTargetPort -or $isNonRustCodePort) {
             if ($identitySignal -le 0) { continue }
             $s = Get-SkillMatchScore -Leaf $p.Leaf -Name $p.Name -Description $p.Description
         }
-        if ($s -gt 0) { [void]$installedMatches.Add([pscustomobject]@{ Name = [string]$p.Invocation; Score = $s; Where = [string]$p.Source; Path = $p.Path; InstallationKey = [string](Get-Field $p 'InstallationKey'); Version = [string]$p.Version }) }
+        if ($s -gt 0) { [void]$installedMatches.Add([pscustomobject]@{ Name = [string]$p.Invocation; Score = $s; Where = [string]$p.Source; Path = $p.Path; InstallationKey = [string](Get-Field $p 'InstallationKey') }) }
     }
     foreach ($l in $index.Library) {
         # Already available somewhere: importing it again is noise, and

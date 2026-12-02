@@ -11,6 +11,7 @@
 
 $script:PluginMcpConnectorMap = @{
     'rust-anything@rust-anything'               = 'rust-anything'
+    'fast-anything@fast-anything'               = 'fast-anything'
     'cloudflare@cloudflare'                     = 'cloudflare'
     'chrome-devtools-mcp@chrome-devtools-plugins' = 'chrome-devtools'
     'claude-bughunter@elementalsouls'           = 'hackerone'

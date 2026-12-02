@@ -48,7 +48,10 @@ function Invoke-SkillSurfaceRegression {
             @('impeccable','impeccable','4.12.0','impeccable'),
             @('revayat-comic','revayat-comic-skill','2.0.8','revayat-comic'),
             @('numera-comic-colorizer','numera-comic-colorizer-skill','1.0.3','numera-comic-colorizer'),
-            @('numera-video-sub-finder','numera-video-sub-finder','0.8.0','numera-video-sub-finder')
+            @('numera-video-sub-finder','numera-video-sub-finder','0.8.0','numera-video-sub-finder'),
+            @('persian-writing','persian-writing','1.4.0','persian-writing'),
+            @('numera-comic-builder','numera-comic-builder-tools','0.1.0','numera-comic-builder'),
+            @('fast-anything','fast-anything','1.0.0','fast-anything')
         )
         $v104Plugins = @{}
         foreach ($n in 1..31) {
@@ -79,8 +82,8 @@ function Invoke-SkillSurfaceRegression {
         $discovery.PluginsFile = $v104File
         $answer = Invoke-SkillDiscovery $discovery
         $pluginSkills = @($answer.Skills | Where-Object {$_.Source -eq 'claude-plugin'})
-        Check 'V104 discovers 43 registered keys but only in-scope skills; command files stay out' (
-            $answer.InstallKnown -and $answer.InstallKeys.Count -eq 43 -and $pluginSkills.Count -eq $v104.Count)
+        Check 'V105 discovers 46 registered keys but only in-scope skills; command files stay out' (
+            $answer.InstallKnown -and $answer.InstallKeys.Count -eq 46 -and $pluginSkills.Count -eq $v104.Count)
         foreach ($v in $v104) {
             $inv = $v[0] + ':' + $v[3]; $pluginKey = $v[0] + '@' + $v[1]
             Check ('V104 discovers installed skill/version: ' + $inv + ' ' + $v[2]) (
@@ -256,8 +259,8 @@ function Invoke-SkillSurfaceRegression {
     # are indirect behind the mandatory owner, not runtime proof from this hook.
     Check 'agent guidance names actual roots and full owner before selection, never spawns' (
         $ctx -match 'global-agent-rules.md FULL' -and $ctx -match '\.claude/agents' -and
-        $ctx -match 'installed_plugins.json roots' -and
-        $ctx -match 'Gaps UNVERIFIED') $ctx
+        $ctx -match '13 local model-pinned agents' -and
+        $ctx -match 'Verify local roster') $ctx
 
     $malformedHook = New-ConfiguredSkillsHookCopy -EnvOverrides @{ SKILLS_DIR=(Join-Path $Work 'none'); CLAUDE_PLUGINS_FILE=(Join-Path $Work 'none.json'); CLAUDE_DESKTOP_SKILLS_ROOT=(Join-Path $sdClaude 'bad-desktop') }
     $badSession=Join-Path $sdClaude 'bad-desktop/owner/session'
@@ -276,7 +279,7 @@ function Invoke-SkillSurfaceRegression {
     Check 'a root-SKILL.md plugin is addressed as <plugin>:<name>' ($ctx -match '- solo:solo-skill \[claude-plugin\]') $ctx
     Check 'a declared individual skill folder is offered' ($ctx -match '- picked:pick-a \[claude-plugin\]') $ctx
     Check 'each shortlisted skill names its SKILL.md procedure location' ($ctx -match ('alpha:alpha-one \[claude-plugin\] -> ' + [regex]::Escape((Join-Path $sdAlpha 'skills\one\SKILL.md')))) $ctx
-    Check 'shortlist retains installation key and version without guessing exposure' ($ctx -match 'package=alpha@m; version=1.0.0' -and $ctx -match 'configured!=exposed') $ctx
+    Check 'shortlist retains the installation key without a display version or exposure claim' ($ctx -match 'package=alpha@m' -and $ctx -notmatch '; version=' -and $ctx -match 'configured!=exposed') $ctx
     Check 'an explicit-only skill is never shortlisted' ($ctx -notmatch 'alpha-three') $ctx
     Check 'a skill of a disabled plugin is never shortlisted' ($ctx -notmatch 'dormant-widget') $ctx
     Check 'the shortlist says it is not the full inventory' ($ctx -match 'INSTALLED matches: verify source/exposure/SKILL.md key') $ctx
@@ -328,7 +331,7 @@ function Invoke-SkillSurfaceRegression {
     Check 'Codex invocations are bare names' ($ctx -match '- shared-one \[codex-shared\]' -and $ctx -match '- owned-helper \[codex-skills\]') $ctx
     $r = Fire -HookPath $sdCodexHook -Cwd $sdCodexProj -RawStdin (New-PromptStdin -Cwd $sdCodexProj -EventName 'UserPromptSubmit' -Prompt 'codex alpha' -SessionId 'sd-x-plugin')
     $ctx = Get-Context $r.Out
-    Check 'Codex plugin retains bare invocation and source provider version' ($ctx -match '- codex-alpha \[codex-plugin\]' -and $ctx -match 'package=cplug@mk; version=1.0.0' -and $ctx -notmatch 'cplug:codex-alpha') $ctx
+    Check 'Codex plugin retains bare invocation and package without a display version' ($ctx -match '- codex-alpha \[codex-plugin\]' -and $ctx -match 'package=cplug@mk' -and $ctx -notmatch 'cplug:codex-alpha|; version=') $ctx
     Check 'Codex explicit-only and config-disabled skills are never shortlisted' ($ctx -notmatch '- quiet ' -and $ctx -notmatch '- gone ') $ctx
     $r = Fire -HookPath $sdCodexHook -Cwd $sdCodexProj -RawStdin (New-StopStdin -Cwd $sdCodexProj -Transcript (New-ToolTranscript 'codex-read-shape' 'Read' 'Done.') -SessionId 'sd-x3')
     Check 'Codex Stop keeps its established systemMessage shape' ($r.Out -match '"systemMessage"' -and $r.Out -notmatch '"hookSpecificOutput"') $r.Out

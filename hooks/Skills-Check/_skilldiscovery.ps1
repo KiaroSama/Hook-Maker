@@ -237,6 +237,7 @@ function New-DiscoveredSkill {
     # Claude addresses a plugin skill as <plugin>:<name> with spaces as hyphens
     # (the Desktop surface as anthropic-skills:<name>); Codex resolves the bare name.
     $invocation = if ($Client -eq 'codex' -or [string]::IsNullOrWhiteSpace($Plugin)) { $name } else { $Plugin + ':' + ($name -replace '\s+', '-') }
+    # Version belongs to cache and provider identity, not the prompt shortlist.
     return [pscustomobject]@{
         Plugin = $Plugin; Leaf = (Split-Path -Leaf $Folder); Name = $name; Description = $identity.Description; Path = $Folder
         Source = $Source; Version = $Version; Status = $(if ($Enabled) { 'enabled' } else { 'disabled' })

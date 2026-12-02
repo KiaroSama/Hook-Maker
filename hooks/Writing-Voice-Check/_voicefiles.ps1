@@ -84,6 +84,11 @@ function Get-VoiceArtifactLanguages {
     return @($found)
 }
 
+function Format-VoiceKeys {
+    param([string[]]$Keys)
+    return (($Keys | ForEach-Object { '`' + $_ + '`' }) -join ' + ')
+}
+
 # Self-contained Telegram bot context check so installed Writing-Voice-Check
 # never depends on sibling hook directories. Bounded to root manifests (<=64 KB).
 $script:VoiceTelegramPromptPattern = '(?i)telegram\s+bot|bot-clone|setMyCommands|BotCommandScopeChat|/language[^\r\n]{0,40}\bbot\b|telegram[^\r\n]{0,40}log\s+channel|sub-?user\s+bot'

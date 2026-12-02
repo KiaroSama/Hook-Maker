@@ -449,11 +449,60 @@ function Get-CargoCacheWarnings {
         if ($onMount.ContainsKey('CARGO_BUILD_BUILD_DIR')) { [pscustomobject]@{ Key = 'cargo-wsl-mnt-g'; Message = 'WSL Cargo build-dir is on /mnt/g/. Use /home/mobin/.cache/rust-build-cache/linux.' } }
     }
     if ($rust) { Get-CargoConfigWarnings -Wsl $wsl -Tokens $Tokens }
+    if ($rust -and (Get-ProgramName $Tokens[$idx]) -eq 'rustup') {
+        $rustupArgs = @($Tokens | Select-Object -Skip ($idx + 1))
+        if (($rustupArgs -join ' ') -ceq 'set auto-install enable') {
+            [pscustomobject]@{ Key = 'rustup-auto-install'; Message = 'Keep one pinned toolchain: rustup set auto-install disable.' }
+        }
+        elseif ($rustupArgs -cnotcontains '--help' -and $rustupArgs -cnotcontains '-h' -and ($rustupArgs -join ' ') -cmatch '^(?:toolchain )?install\s+[^-\s]') {
+            [pscustomobject]@{ Key = 'rustup-add-toolchain'; Message = 'Keep one toolchain. Upgrade: rustup toolchain install <ver>, rustup default <ver>, update rust-toolchain.toml, then rustup toolchain uninstall <old>.' }
+        }
+    }
+}
+
+# Count distinct destination names only; overwriting the canonical binary is fine.
+function Test-MultipleBinExecutables {
+    param([string[]]$Arguments, [switch]$Copy, [string]$ProjectRoot, $StagedExe)
+    if ([string]::IsNullOrWhiteSpace($ProjectRoot) -or $null -eq $StagedExe) { return $false }
+    $paths = @($Arguments | Where-Object { $_ -notmatch '^--?[A-Za-z]' })
+    if ($Copy -and $paths.Count -ge 2) { $targets = @($paths[-1]) }
+    elseif (-not $Copy) {
+        $targets = @(for ($i = 0; $i -lt $Arguments.Count; $i++) {
+            if ($Arguments[$i] -match '^(?:-o|--output(?:-path)?|-OutFile)$' -and $i + 1 -lt $Arguments.Count) { $Arguments[$i + 1]; $i++ }
+            elseif ($Arguments[$i] -match '^(?:-o|--output(?:-path)?|-OutFile)=(.+)$') { $Matches[1] }
+        })
+    }
+    else { return $false }
+    $bin = Normalize-Path (Join-Path $ProjectRoot 'bin')
+    $previous = $StagedExe.Count
+    foreach ($path in $targets) {
+        try { $target = if ([IO.Path]::IsPathRooted($path)) { Normalize-Path $path } else { Normalize-Path (Join-Path $ProjectRoot $path) } }
+        catch { continue }
+        if ($target -ieq $bin -and $Copy) {
+            foreach ($source in ($paths | Select-Object -First ($paths.Count - 1))) {
+                foreach ($part in ($source -split ',')) {
+                    if ($part -notmatch '\.exe$') { continue }
+                    if ([Management.Automation.WildcardPattern]::ContainsWildcardCharacters($part)) {
+                        $pattern = if ([IO.Path]::IsPathRooted($part)) { $part } else { Join-Path $ProjectRoot $part }
+                        foreach ($file in (Get-ChildItem -Path $pattern -File -ErrorAction SilentlyContinue)) { [void]$StagedExe.Add($file.Name) }
+                    }
+                    else { [void]$StagedExe.Add([IO.Path]::GetFileName($part)) }
+                }
+            }
+        }
+        elseif ($target -match '\.exe$' -and [IO.Path]::GetDirectoryName($target) -ieq $bin) { [void]$StagedExe.Add([IO.Path]::GetFileName($target)) }
+    }
+    if ($StagedExe.Count -eq $previous) { return $false }
+    if ($StagedExe.Count -gt 1) { return $true }
+    foreach ($file in (Get-ChildItem -LiteralPath $bin -File -Filter '*.exe' -ErrorAction SilentlyContinue)) {
+        if (-not $StagedExe.Contains($file.Name)) { return $true }
+    }
+    return $false
 }
 
 # Drive-independent PreToolUse shell warnings.
 function Get-SegmentPolicyWarnings {
-    param([string[]]$Tokens)
+    param([string[]]$Tokens, [string]$ProjectRoot, $StagedExe, [switch]$MultiBinaryReason)
     $raw = @($Tokens)
     if ($raw.Count -eq 0) { return @() }
     Get-CargoCacheWarnings -Tokens $raw
@@ -491,9 +540,13 @@ function Get-SegmentPolicyWarnings {
     $cargoCompile = $program -eq 'cargo' -and $rest -notcontains '-h' -and $rest -notcontains '--help' -and
         ($sub -in @('build', 'b', 'test', 't', 'check', 'c', 'clippy', 'bench', 'doc', 'run', 'r', 'rustc', 'rustdoc', 'fix', 'nextest', 'tarpaulin', 'llvm-cov', 'zigbuild', 'miri') -or
          ($sub -in @('package', 'publish') -and $rest -notcontains '--no-verify'))
-    $exeCopy = $program -in @('cp', 'copy', 'copy-item', 'move', 'mv') -and ($clean -join ' ') -match '(?i)target[\\/](?:debug|release)[\\/][^ ]*\.exe'
+    $copy = $program -in @('cp', 'copy', 'copy-item', 'move', 'move-item', 'mv', 'cpi', 'mi')
+    $exeCopy = $copy -and ($clean -join ' ') -match '(?i)target[\\/](?:debug|release)[\\/].*\.exe'
+    if (-not $MultiBinaryReason -and (Test-MultipleBinExecutables -Arguments $args1 -Copy:$copy -ProjectRoot $ProjectRoot -StagedExe $StagedExe)) {
+        [pscustomobject]@{ Key = 'bin-multiple-exes'; Message = 'Multiple .exe files in bin/. Keep one project-named executable or state the technical reason to the user.' }
+    }
     if ($cargoCompile -or $exeCopy) {
-        return @([pscustomobject]@{ Key = 'local-release-build'; Message = 'BUILD: GitHub Actions CI for debug/release Cargo; keep ONE binary in <project>/bin/.' })
+        return @([pscustomobject]@{ Key = 'local-release-build'; Message = 'BUILD: GitHub Actions CI for Cargo; one project-named <project>/bin/<project>.exe (POSIX <project>/bin/<project>).' })
     }
     return @()
 }

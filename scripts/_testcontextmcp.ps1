@@ -112,7 +112,7 @@ function Invoke-McpV102Regression {
     $ungraphed = New-Proj 'McpV102Ungraphed'
     $graphPrompt = 'Check cross-cutting architecture and PR graph impact in docs'
     $r = Fire -HookPath $McpHook -Cwd $graphed -RawStdin (New-PromptStdin $graphed 'UserPromptSubmit' $graphPrompt 'v102-graph-on')
-    Check 'V104 Graphify-mcp 0.9.122 route fires when graphify-out/graph.json exists' ($r.Out -match 'Graphify-mcp' -and $r.Out -match '0\.9\.122' -and $r.Out -match 'query_graph') $r.Out
+    Check 'V105 Graphify-mcp route names tools without a version' ($r.Out -match 'Graphify-mcp' -and $r.Out -notmatch '0\.9\.122' -and $r.Out -match 'query_graph') $r.Out
     $r = Fire -HookPath $McpHook -Cwd $ungraphed -RawStdin (New-PromptStdin $ungraphed 'UserPromptSubmit' $graphPrompt 'v102-graph-absent')
     Check 'V102 Graphify-mcp trigger stays silent without graphify-out/graph.json' ($r.Out -notmatch 'Graphify-mcp') $r.Out
     New-Item -ItemType Directory -Path (Join-Path $disProj 'graphify-out') -Force | Out-Null
@@ -159,8 +159,12 @@ function Invoke-McpV103Regression {
     $r = Fire -HookPath $McpHook -Cwd $p103 -RawStdin (New-PromptStdin $p103 'UserPromptSubmit' 'Rename the helper function in src/util.ps1' 'v103-local')
     Check 'V103 ordinary local code prompt does not fire Scrapling-Server' ($r.Out -notmatch 'Scrapling-Server') $r.Out
     $r = Fire -HookPath $McpHook -Cwd $p103 -RawStdin (New-PromptStdin $p103 'UserPromptSubmit' 'Port the parser to Rust' 'v103-rust')
-    Check 'V104 rust-anything route names 5.0.2 and 24 tools' ($r.Out -match 'rust-anything' -and $r.Out -match '5\.0\.2' -and $r.Out -match '24 tools') $r.Out
-    Check 'V104 rust-anything gate note names 5.0.2 and 24 tools' ($script:NoteRustAnything -match '5\.0\.2' -and $script:NoteRustAnything -match '24 tools')
+    Check 'V105 Rust rewrite route names 24 tools without a version' ($r.Out -match 'rust-anything' -and $r.Out -notmatch 'fast-anything|5\.0\.2' -and $r.Out -match '24 tools') $r.Out
+    Check 'V105 Rust rewrite gate omits the version' ($script:NoteRustAnything -notmatch '5\.0\.2' -and $script:NoteRustAnything -match '24 tools')
+    $r = Fire -HookPath $McpHook -Cwd $p103 -RawStdin (New-PromptStdin $p103 'UserPromptSubmit' 'Profile the slow Python app and port only hot pure functions to Rust' 'v105-fast')
+    Check 'V105 hot-path Rust acceleration routes to fast-anything only' ($r.Out -match 'fast-anything MCP \(8 tools\).*fast-anything:fast-anything' -and $r.Out -notmatch 'rust-anything') $r.Out
+    $r = Fire -HookPath $McpHook -Cwd $p103 -EventName 'SessionStart'
+    Check 'V105 connector advisory names the 21-connector baseline' ($r.Out -match '21 live connectors') $r.Out
     Check 'V104 Numera CLI skills do not add MCP connectors' (
         @($script:PluginMcpConnectorMap.Keys | Where-Object { $_ -match '^numera-(comic-colorizer|video-sub-finder)@' }).Count -eq 0 -and
         @($script:ConnectorTriggers | Where-Object { $_.Connector -match 'numera-(comic-colorizer|video-sub-finder)' }).Count -eq 0)
@@ -375,6 +379,22 @@ function Invoke-McpV103Regression {
         $r.Out -match 'additionalContext' -and $r.Out -match 'STOP NOTICES from the previous turn' -and $r.Out -match 'SCRAPLING:') $r.Out
     $r = Fire -HookPath $McpHook -Cwd $mcpTrig -RawStdin (New-PromptStdin -Cwd $mcpTrig -EventName 'UserPromptSubmit' -Prompt 'thanks again' -SessionId 'mcp-t5')
     Check '105 item 2: the carry-over queue is delivered exactly once' ($r.Out -notmatch 'STOP NOTICES') $r.Out
+
+    $desktopTool = 'mcp__Vercel-Labs-Agent-Desktop__desktop_skills_get'
+    $mcpMatcher = & {
+        . (Join-Path $PSScriptRoot '_installlib.ps1')
+        Get-ExpectedMatcher -EventName 'PreToolUse' -Client 'claude' -HookName 'Mcp-Usage-Check'
+    }
+    Check 'V105 installed MCP matcher covers fast-anything and desktop without matching Bash' (
+        'mcp__plugin_fast-anything_fast-anything__fast_scan' -cmatch $mcpMatcher -and $desktopTool -cmatch $mcpMatcher -and 'Bash' -cnotmatch $mcpMatcher)
+    foreach ($case in @(@{ Id='headless'; Input=@{}; Want='DESKTOP HEADLESS' }, @{ Id='headed'; Input=@{headed=$true}; Want='DESKTOP HEADED' }, @{ Id='args'; Input=@{args=@('--headed')}; Want='DESKTOP HEADED' })) {
+        $preDesktop = @{session_id=('v105-desktop-' + $case.Id); cwd=$plain; hook_event_name='PreToolUse'; tool_name=$desktopTool; tool_input=$case.Input} | ConvertTo-Json -Compress -Depth 5
+        $r = Fire -HookPath $McpHook -Cwd $plain -RawStdin $preDesktop
+        Check ('V105 desktop MCP advisory: ' + $case.Id) ($r.Out -match $case.Want -and $r.Out -match 'Cross-platform Headless \(semantic_api\)' -and $r.Out -match 'POLICY_DENIED or ACTION_NOT_SUPPORTED' -and $r.Out -notmatch 'permissionDecision') $r.Out
+    }
+    $preFast = @{session_id='v105-fast-call'; cwd=$plain; hook_event_name='PreToolUse'; tool_name='mcp__plugin_fast-anything_fast-anything__fast_scan'; tool_input=@{}} | ConvertTo-Json -Compress
+    $r = Fire -HookPath $McpHook -Cwd $plain -RawStdin $preFast
+    Check 'V105 fast-anything PreToolUse recommends its own skill' ($r.Out -match 'FAST-ANYTHING: load fast-anything:fast-anything' -and $r.Out -notmatch 'rust-anything') $r.Out
 
     # Desktop control order (spec 041): computer-use with no earlier agent-desktop
     # attempt is named once; agent-desktop first, or no computer-use, is silent.

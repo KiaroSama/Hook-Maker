@@ -50,11 +50,11 @@ $script:InstallLocationUserEnv = { param($Name) return $script:FakeUserEnv[$Name
 
 $script:SessionCounter = 0
 function Get-Advice {
-    param([string]$Command, [string]$SessionId = '', [hashtable]$Env = @{})
+    param([string]$Command, [string]$SessionId = '', [hashtable]$Env = @{}, [switch]$MultiBinaryReason)
     if ($SessionId -eq '') { $script:SessionCounter++; $SessionId = 'case-' + $script:SessionCounter }
     $saved = @{}
     foreach ($name in $Env.Keys) { $saved[$name] = [Environment]::GetEnvironmentVariable($name); [Environment]::SetEnvironmentVariable($name, $Env[$name]) }
-    try { return @(Get-InstallAdvisories -Tokens @(Split-CommandTokens -Text $Command) -ProjectRoot $Project -SessionId $SessionId -StateDirectory $StateDir) }
+    try { return @(Get-InstallAdvisories -Tokens @(Split-CommandTokens -Text $Command) -ProjectRoot $Project -SessionId $SessionId -StateDirectory $StateDir -MultiBinaryReason:$MultiBinaryReason) }
     finally { foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) } }
 }
 
@@ -100,6 +100,22 @@ try {
     [IO.File]::Delete($cargoWinConfig)
     Check 'V104 missing explicitly selected Windows config still warns' ((Get-Advice 'cargo tree') -match [regex]::Escape($cargoWinDir))
     [IO.File]::WriteAllText($cargoWinConfig, "[build]`nbuild-dir = `"$cargoWinDir`"`n")
+
+    Check 'V105 rustup automatic installation is discouraged' ((Get-Advice 'rustup set auto-install enable') -match 'rustup set auto-install disable')
+    foreach ($command in @('rustup toolchain install 1.101.0', 'rustup install 1.101.0', 'wsl -- rustup toolchain install 1.101.0')) {
+        Check ('V105 toolchain install shows upgrade and retirement order: ' + $command) (
+            (Get-Advice $command) -match 'rustup toolchain install <ver>.*rustup default <ver>.*rust-toolchain\.toml.*rustup toolchain uninstall <old>')
+    }
+    Check 'V105 build advice specifies the project-named binary' ((Get-Advice 'cargo build') -match '<project>/bin/<project>\.exe \(POSIX <project>/bin/<project>\)')
+    $bin = Join-Path $Project 'bin'
+    [void][IO.Directory]::CreateDirectory($bin)
+    Check 'V105 two copy sources staging .exe files warn' ((Get-Advice 'cp target/release/app.exe target/release/helper.exe bin/') -match 'Multiple \.exe files in bin/')
+    Check 'V105 two output flags across a tool call warn' ((Get-Advice 'go build -o bin/app.exe ./app; go build -o bin/helper.exe ./helper') -match 'Multiple \.exe files in bin/')
+    [IO.File]::WriteAllText((Join-Path $bin 'app.exe'), 'inert fixture')
+    Check 'V105 re-staging the same name does not warn about duplicates' ((Get-Advice 'cp target/release/app.exe bin/') -notmatch 'Multiple \.exe files in bin/')
+    Check 'V105 a different .exe alongside an existing one warns' ((Get-Advice 'Move-Item -Path target/release/helper.exe -Destination bin/') -match 'Multiple \.exe files in bin/')
+    Check 'V105 explicit multi-binary reason suppresses only the duplicate advisory' (
+        ((Get-Advice 'cp target/release/helper.exe bin/' -MultiBinaryReason) -join ' ') -notmatch 'Multiple \.exe files in bin/')
 
     # =====================================================================
     Write-Host '--- every family fires when its target resolves to C: ---' -ForegroundColor Cyan

@@ -76,6 +76,10 @@
         'telegram-operator'  = @('bot-clone')
         'numera-comic-colorizer' = @('numera-comic-colorizer')
         'numera-video-sub-finder' = @('numera-video-sub-finder')
+        'persian-writing' = @('persian-writing')
+        'numera-comic-builder' = @('numera-comic-builder')
+        'fast-anything' = @('fast-anything')
+        'rust-anything' = @('rust-anything')
     }
     $v103Reg = Join-Path $Work 'v104-installed.json'
     Write-Utf8 $v103Reg (@{
@@ -85,6 +89,10 @@
             'telegram-operator@telegram-operator'         = @(@{ scope = 'user'; installPath = (Join-Path $v103Cache 'market/telegram-operator/1.0.0'); version = '1.6.0' })
             'numera-comic-colorizer@numera-comic-colorizer-skill' = @(@{ scope = 'user'; installPath = (Join-Path $v103Cache 'market/numera-comic-colorizer/1.0.0'); version = '1.0.3' })
             'numera-video-sub-finder@numera-video-sub-finder' = @(@{ scope = 'user'; installPath = (Join-Path $v103Cache 'market/numera-video-sub-finder/1.0.0'); version = '0.8.0' })
+            'persian-writing@persian-writing' = @(@{ scope = 'user'; installPath = (Join-Path $v103Cache 'market/persian-writing/1.0.0'); version = '1.4.0' })
+            'numera-comic-builder@numera-comic-builder-tools' = @(@{ scope = 'user'; installPath = (Join-Path $v103Cache 'market/numera-comic-builder/1.0.0'); version = '0.1.0' })
+            'fast-anything@fast-anything' = @(@{ scope = 'user'; installPath = (Join-Path $v103Cache 'market/fast-anything/1.0.0'); version = '1.0.0' })
+            'rust-anything@rust-anything' = @(@{ scope = 'user'; installPath = (Join-Path $v103Cache 'market/rust-anything/1.0.0'); version = 'fixture' })
         }
     } | ConvertTo-Json -Depth 6)
     $v103Hook = New-ConfiguredSkillsHookCopy -EnvOverrides @{
@@ -100,10 +108,15 @@
         @{ Id = 'bot'; Prompt = 'use bot-clone to clone the telegram bot'; Want = 'telegram-operator:bot-clone' },
         @{ Id = 'comic'; Prompt = 'Colorize these grayscale manhwa pages'; Want = 'numera-comic-colorizer:numera-comic-colorizer' },
         @{ Id = 'subs'; Prompt = 'Extract burned-in subtitles from this episode with OCR'; Want = 'numera-video-sub-finder:numera-video-sub-finder' },
-        @{ Id = 'queue'; Prompt = 'Run nvsf-queue on the next episode'; Want = 'numera-video-sub-finder:numera-video-sub-finder' }
+        @{ Id = 'queue'; Prompt = 'Run nvsf-queue on the next episode'; Want = 'numera-video-sub-finder:numera-video-sub-finder' },
+        @{ Id = 'fa'; Prompt = 'Revise this Farsi bot copy'; Want = 'persian-writing:persian-writing' },
+        @{ Id = 'builder'; Prompt = 'Adapt this novel into a webtoon'; Want = 'numera-comic-builder:numera-comic-builder' },
+        @{ Id = 'fast'; Prompt = 'Profile this Python app and port only hot pure functions to Rust'; Want = 'fast-anything:fast-anything'; Exclude = 'rust-anything:rust-anything' },
+        @{ Id = 'rust'; Prompt = 'Port the entire Python module to Rust'; Want = 'rust-anything:rust-anything'; Exclude = 'fast-anything:fast-anything' }
     )) {
         $rV103 = Fire -HookPath $v103Hook -Cwd $v103Proj -RawStdin (New-PromptStdin -Cwd $v103Proj -EventName 'UserPromptSubmit' -Prompt $case.Prompt -SessionId ('v103-' + $case.Id))
-        Check ('V104 prompt offers ' + $case.Want) ($rV103.Out -match [regex]::Escape($case.Want)) $rV103.Out
+        Check ('V105 prompt offers ' + $case.Want) ($rV103.Out -match [regex]::Escape($case.Want) -and
+            (-not $case.ContainsKey('Exclude') -or $rV103.Out -notmatch [regex]::Escape($case.Exclude)) -and $rV103.Out -notmatch '; version=') $rV103.Out
     }
 
     # =====================================================================

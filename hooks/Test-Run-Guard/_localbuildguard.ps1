@@ -35,7 +35,7 @@ function Test-ScopedCargoClean {
 }
 
 function Get-LocalHeavyBuildSegment {
-    param([string[]]$Segment)
+    param([string[]]$Segment, [switch]$HeadedApproved)
     $envTokens = @($Segment | Where-Object { $_ -match '^[A-Za-z_][A-Za-z0-9_]*=' })
     $idx = -1; $wsl = $false
     for ($i = 0; $i -lt $Segment.Count; $i++) {
@@ -53,7 +53,16 @@ function Get-LocalHeavyBuildSegment {
     $argText = ' ' + ($argv -join ' ') + ' '
     $summary = ($Segment | Select-Object -Skip $idx -First 6) -join ' '
     $kind = 'local-heavy-build'
-    if ($prog -in @('cargo', 'cross')) {
+    $optionsEnd = [array]::IndexOf($argv, '--')
+    $flags = @(if ($optionsEnd -lt 0) { $argv } else { $argv | Select-Object -First $optionsEnd })
+    if ($prog -eq 'agent-desktop' -and -not $HeadedApproved -and $env:ALLOW_AGENT_DESKTOP_HEADED -ne '1' -and @($flags -cmatch '^--headed(?:=|$)').Count -gt 0) {
+        $kind = 'desktop-headed'
+    }
+    elseif (($prog -match '^(?:cargo(?:-[\w-]+)?|cross|rustc|rustfmt|rustdoc|clippy(?:-driver)?|rust-analyzer)$' -and $flags -ccontains '+stable') -or
+        ($prog -eq 'rustup' -and $argv.Count -ge 2 -and ($argv -join ' ') -cmatch '^(?:update|(?:toolchain )?install)\s' -and @($flags -cmatch '^stable(?:-[\w-]+)?$').Count -gt 0)) {
+        $kind = 'rust-stable-channel'
+    }
+    elseif ($prog -in @('cargo', 'cross')) {
         $subIndex = 0
         for (; $subIndex -lt $argv.Count; $subIndex++) {
             $arg = $argv[$subIndex]
@@ -87,27 +96,31 @@ function Get-LocalHeavyBuildSegment {
         $summary = ($envTokens + $summary) -join ' '
     }
     else { return $null }
-    return [pscustomobject]@{ Kind = $kind; CommandSummary = $summary; AllowBypass = ($kind -ne 'bare-cargo-clean') }
+    return [pscustomobject]@{ Kind = $kind; CommandSummary = $summary; AllowBypass = ($kind -notin @('bare-cargo-clean', 'rust-stable-channel', 'desktop-headed')) }
 }
 
 function Get-LocalHeavyBuildFinding {
-    param([string[]]$Tokens, [string]$ProjectRoot, [switch]$Approved)
+    param([string[]]$Tokens, [string]$ProjectRoot, [switch]$Approved, [switch]$HeadedApproved)
     $firstBuild = $null
     # The shared tokenizer separates newlines, but leaves an attached semicolon in the token.
     $split = foreach ($token in $Tokens) {
         if ($token.Length -gt 1 -and $token.EndsWith(';')) { $token.TrimEnd(';'); ';' } else { $token }
     }
     foreach ($segment in @(Split-CommandSegments -Tokens @($split))) {
-        $hit = Get-LocalHeavyBuildSegment -Segment $segment
+        $hit = Get-LocalHeavyBuildSegment -Segment $segment -HeadedApproved:$HeadedApproved
         if ($null -eq $hit) { continue }
         if (-not $hit.AllowBypass) {
-            $reason = 'Bare cargo clean wipes the shared build-dir for every project. Use cargo clean --workspace or cargo clean -p <package>; preview with --dry-run first.'
+            $reason = switch ($hit.Kind) {
+                'desktop-headed' { 'Use agent-desktop Cross-platform Headless (semantic_api). Never switch to --headed after POLICY_DENIED or ACTION_NOT_SUPPORTED. Headed mode needs explicit user approval.' }
+                'rust-stable-channel' { 'Use plain cargo/rustc/rustfmt with one pinned toolchain: Windows 1.100.1-x86_64-pc-windows-msvc; WSL 1.100.1-x86_64-unknown-linux-gnu. Run rustup set auto-install disable. To upgrade: rustup toolchain install <ver>, rustup default <ver>, update rust-toolchain.toml, then rustup toolchain uninstall <old>.' }
+                default { 'Bare cargo clean wipes the shared build-dir for every project. Use cargo clean --workspace or cargo clean -p <package>; preview with --dry-run first.' }
+            }
             return ($hit | Add-Member -NotePropertyName Reason -NotePropertyValue $reason -PassThru)
         }
         if ($null -eq $firstBuild) { $firstBuild = $hit }
     }
     if ($null -eq $firstBuild -or (Test-LocalBuildBypass -ProjectRoot $ProjectRoot -Approved:$Approved) -ne '') { return $null }
-    $reason = 'GitHub Actions CI is the sole build route unless the user approves a local build for this task or a CI billing/quota block is verified. Keep ONE binary in <project>/bin/<binary>.exe (POSIX: no .exe).'
+    $reason = 'GitHub Actions CI is the sole build route unless the user approves a local build for this task or a CI billing/quota block is verified. Keep one project-named binary: <project>/bin/<project>.exe (POSIX <project>/bin/<project>).'
     if ($firstBuild.Kind -eq 'local-rust-compile') {
         $reason += ' Debug cargo test + cargo clippy --all-targets left 24.16 GB in target/. Local checks: cargo fmt --check, git diff --check.'
     }

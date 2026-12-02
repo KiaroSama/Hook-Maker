@@ -158,7 +158,7 @@
     $hcLb = New-IsolatedHookCopy
     foreach ($heavy in @('cargo build --release', 'cargo build -r', 'cargo build --profile release', 'cargo zigbuild --release', 'cross build --release --target aarch64-unknown-linux-gnu', 'dotnet publish -c Release -r win-x64', 'cmake --build out --config Release', 'msbuild app.sln /p:Configuration=Release', 'GOOS=linux GOARCH=arm64 go build ./...')) {
         $rLb = Fire -HookPath $hcLb.Script -Cwd $Proj -EventName 'PreToolUse' -Command $heavy -LocalAppData $hcLb.LocalAppData
-        Check ('V103 heavy build flagged: ' + $heavy) ((Get-Message $rLb.Out) -match 'LOCAL HEAVY BUILD' -and (Get-Message $rLb.Out) -match 'GitHub Actions CI is the sole build route' -and (Get-Message $rLb.Out) -match '<project>/bin/<binary>\.exe') $rLb.Out
+        Check ('V103 heavy build flagged: ' + $heavy) ((Get-Message $rLb.Out) -match 'LOCAL HEAVY BUILD' -and (Get-Message $rLb.Out) -match 'GitHub Actions CI is the sole build route' -and (Get-Message $rLb.Out) -match '<project>/bin/<project>\.exe') $rLb.Out
     }
     foreach ($light in @('cargo fmt --check', 'cargo fmt', 'cargo --version', 'cargo -V', 'cargo metadata', 'cargo tree', 'git diff --check', 'go vet ./...', 'npm run build', 'dotnet build')) {
         $rLb = Fire -HookPath $hcLb.Script -Cwd $Proj -EventName 'PreToolUse' -Command $light -LocalAppData $hcLb.LocalAppData
@@ -203,5 +203,21 @@
     Check 'V104 bare clean denies even with explicit compile approval' ($rLb.Out -match '"permissionDecision"\s*:\s*"deny"' -and (Get-Message $rLb.Out) -match 'shared build-dir for every project.*cargo clean --workspace.*cargo clean -p <package>.*--dry-run') $rLb.Out
     $rLb = Fire -HookPath $hcLbAllow.Script -Cwd $Proj -EventName 'PreToolUse' -Command 'cargo build; cargo clean' -LocalAppData $hcLbAllow.LocalAppData -SessionId 'v104-clean-retry'
     Check 'V104 an identical bare clean retry still denies' ($rLb.Out -match '"permissionDecision"\s*:\s*"deny"') $rLb.Out
+    foreach ($command in @('rustfmt +stable src/main.rs', 'cargo +stable fmt --check', 'rustup update stable', 'rustup toolchain install stable', 'rustup install stable', 'rustc +stable -V', 'clippy +stable --version', 'cargo-clippy +stable --version', 'rustdoc +stable --version', 'cargo +stable fmt --check')) {
+        $rLb = Fire -HookPath $hcLbAllow.Script -Cwd $Proj -EventName 'PreToolUse' -Command $command -LocalAppData $hcLbAllow.LocalAppData -SessionId 'v105-stable'
+        $message = Get-Message $rLb.Out
+        Check ('V105 stable toolchain denied despite build approval: ' + $command) ($rLb.Out -match '"permissionDecision"\s*:\s*"deny"' -and
+            $message.Contains('1.100.1-x86_64-pc-windows-msvc') -and $message.Contains('1.100.1-x86_64-unknown-linux-gnu') -and
+            $message.Contains('rustup set auto-install disable') -and $message.Contains('rustup toolchain uninstall <old>')) $rLb.Out
+    }
+    $approvedDesktop = New-IsolatedHookCopy -EnvOverrides @{ ALLOW_AGENT_DESKTOP_HEADED = 'true' }
+    foreach ($command in @('agent-desktop --headed click button', 'agent-desktop mcp --headed', '"G:\Program Files\agent-desktop\agent-desktop.exe" click --headed button')) {
+        $rLb = Fire -HookPath $hcLb.Script -Cwd $Proj -EventName 'PreToolUse' -Command $command -LocalAppData $hcLb.LocalAppData
+        $message = Get-Message $rLb.Out
+        Check ('V105 autonomous headed desktop denied: ' + $command) ($rLb.Out -match '"permissionDecision"\s*:\s*"deny"' -and
+            $message.Contains('Cross-platform Headless (semantic_api)') -and $message.Contains('POLICY_DENIED or ACTION_NOT_SUPPORTED')) $rLb.Out
+    }
+    $rLb = Fire -HookPath $approvedDesktop.Script -Cwd $Proj -EventName 'PreToolUse' -Command 'agent-desktop mcp --headed' -LocalAppData $approvedDesktop.LocalAppData
+    Check 'V105 explicit headed approval allows desktop mode' ($rLb.Exit -eq 0 -and $rLb.Out -eq '' -and $rLb.Err -eq '') $rLb.Out
     $rLb = Fire -HookPath $hcLb.Script -Cwd $Proj -EventName 'PreToolUse' -Command 'gh run watch 123; sleep 300' -LocalAppData $hcLb.LocalAppData
     Check 'V103 blind CI wait hint names installed jq (jq-1.8.2) and gh --jq' ((Get-Message $rLb.Out) -match 'jq-1\.8\.2' -and (Get-Message $rLb.Out) -match 'gh --jq') $rLb.Out

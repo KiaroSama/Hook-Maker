@@ -78,7 +78,7 @@ if ([string]::IsNullOrWhiteSpace($eventName)) { $eventName = 'SessionStart' }
 if ($eventName -notin @('SessionStart', 'UserPromptSubmit', 'PreToolUse', 'Stop', 'SubagentStop')) { exit 0 }
 if ($eventName -eq 'PreToolUse') {
     $preToolName = [string](Get-Field $hookInput 'tool_name')
-    if ($preToolName -notmatch '(?i)^(?:mcp__(?:Scrapling[-_]?Server|plugin_slint_slint-(?:docs|preview)__|Numera-Gen-mcp__|(?:plugin_[A-Za-z0-9_.\-]*_)?(?:playwright|rust[-_]?anything|cloudflare)|[A-Za-z0-9_.\-]*computer[-_]?use)|computer$|Edit$|Write$|MultiEdit$)') { exit 0 }
+    if ($preToolName -notmatch '(?i)^(?:mcp__(?:Scrapling[-_]?Server|plugin_slint_slint-(?:docs|preview)__|Numera-Gen-mcp__|(?:plugin_[A-Za-z0-9_.\-]*_)?(?:playwright|(?:rust|fast)[-_]?anything|cloudflare)|[A-Za-z0-9_.\-]*(?:computer[-_]?use|agent[-_]?desktop))|computer$|Edit$|Write$|MultiEdit$)') { exit 0 }
 }
 
 # A Stop hook that re-fires on its own block is the classic hook loop; the
@@ -162,7 +162,7 @@ $summaryLinePattern = '(?im)(?:^|\\n)[ \t]{0,8}(?:[-*>#]+[ \t]{0,4})?(?:\*\*)?MC
 # the next Stop of the same session, a changed one is reported immediately.
 function Test-ShouldReport {
     param([string]$StateToken)
-    $scopeEvent = $(if ($StateToken -match '^(pairing\||desktop-route$)') { 'session' } else { $eventName })
+    $scopeEvent = $(if ($StateToken -match '^(pairing\||desktop-(?:route|headless)$)') { 'session' } else { $eventName })
     $fingerprint = (Get-HookSuppressionIdentity -HookInput $hookInput) + '|' + $scopeEvent + '|' + $StateToken
     $claim = Invoke-DeliveryClaim -Path ($gatePath + '.claims.json') -Identity (Get-DeliveryIdentity $hookInput) -Fingerprint $fingerprint
     if (-not $claim.Ok) {
@@ -175,7 +175,7 @@ function Test-ShouldReport {
 if ($eventName -eq 'SessionStart') {
     $carry = Get-CarryoverText $hookInput
     $note = @(
-        'Mcp-Usage-Check: advisory connector review:',
+        'Mcp-Usage-Check: advisory connector review (21 live connectors in Steering V105; verify local exposure):',
         '- BEFORE selection: global-mcp-rules.md/global-mcp-server-contracts.md FULL; research owner FULL, live docs/GitHub -> .ai/RESEARCH/.',
         '- Smallest verifying connector; else explain none.',
         $requirement
@@ -195,8 +195,12 @@ if ($eventName -eq 'PreToolUse') {
         $preDisabledMcp = if ($preToolName -match '(?i)^mcp__(?:plugin_slint_slint-(?:docs|preview)|Numera-Gen-mcp)__' -and (Get-Command Get-ProjectDisabledMcpServers -ErrorAction SilentlyContinue)) { Get-ProjectDisabledMcpServers -ProjectRoot $cwd }
         $preTail = [string](Get-TranscriptTailText (Get-EvidenceTranscriptFallbackPath $hookInput))
         foreach ($pn in @(Get-ConnectorPreToolNotes -ToolName $preToolName -ToolInput (Get-Field $hookInput 'tool_input') -RawText $preTail -DisabledServers $preDisabledMcp)) {
-            $tok = $(if ($pn.StartsWith('DESKTOP ROUTE:')) { 'desktop-route' } else { 'pairing|' + $pn.Split(':')[0] })
-            if (Test-ShouldReport $tok) { [void]$preNotes.Add($pn) }
+            $tok = switch -Wildcard ($pn) {
+                'DESKTOP ROUTE:*' { 'desktop-route' }
+                'DESKTOP HEADLESS:*' { 'desktop-headless' }
+                default { 'pairing|' + $pn.Split(':')[0] }
+            }
+            if ($pn.StartsWith('DESKTOP HEADED:') -or (Test-ShouldReport $tok)) { [void]$preNotes.Add($pn) }
         }
     }
     if ($preNotes.Count -eq 0) { exit 0 }

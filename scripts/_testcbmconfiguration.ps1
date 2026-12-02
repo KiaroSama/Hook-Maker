@@ -162,18 +162,15 @@ TMP = __TEMP__
     $message = ''
     try { $message = [string](($r.Out | ConvertFrom-Json).hookSpecificOutput.additionalContext) } catch { }
     Check 'Codex-only hooks find the configured service and remain non-blocking' ($r.Exit -eq 0 -and $message -match '^Cbm-Read-Check: advisory, index absent; expected') $r.Out
-    foreach ($key in @('CBM_CACHE_DIR', 'CBM_RUNTIME_DIR', 'TEMP', 'TMP')) {
-        $expected = "`$env:" + $key + " = '" + ([string]$server.env[$key]).Replace("'", "''") + "'"
-        Check ('CLI advice preserves the configured ' + $key) ($message.Contains($expected))
-    }
-    Check 'CLI advice quotes the executable and configured argument as PowerShell literals' (
-        $message.Contains("& '" + $commandValue.Replace("'", "''") + "'") -and
-        $message.Contains("'literal ''argument'' `$()'"))
-    # Marker/cache/private ancestor recovery detail is indirect in the FULL owner.
-    Check 'recovery requires full Windows owner before action and keeps approval/denial boundaries' (
-        $message -match 'Refusal: global-mcp-windows-cmm.md FULL, exact authorized service/root only' -and
-        $message -match 'No parent/source move/junction/ACL weakening or sandbox service-write' -and
-        $message -match 'Shell refusal != MCP outage' -and $message -match 'Approval != restart')
+    Check 'the advisory routes exact-root enrollment through the managed wrapper' (
+        $message.Contains("& 'G:\Codebase-Memory-Service\cbm.ps1' allow-root") -and
+        $message.Contains("'" + $configuredProj.Replace("'", "''") + "'; immediately retry index_repository.") -and
+        -not $message.Contains($commandValue))
+    Check 'recovery requires the Windows owner and keeps unsafe roots and methods out of scope' (
+        $message.Contains('New/renamed project outside allowed_roots: global-mcp-windows-cmm.md FULL.') -and
+        $message.Contains('Never grant OS/system, drive/broad parents (C:\, G:\, C:\Users, /), or credential paths (~/.ssh).') -and
+        $message -match 'no parent/source move/junction/ACL weakening or sandbox service-write' -and
+        $message -match 'Shell refusal != MCP outage' -and $message -match 'Grants are live; no daemon restart')
     Check 'watcher freshness is unverified until index status is checked' (
         $message -match 'verify index_status/watcher, then query')
     Check 'guidance contains no unconditional restart or STOP claim' (

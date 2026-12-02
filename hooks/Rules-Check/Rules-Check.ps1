@@ -93,6 +93,7 @@ if ($null -eq $hookInput) {
 # Receipt for this Stop round (spec 007 RD-4): running now; pass, block or error
 # when the gate finishes. A timeout kill leaves it running, never a pass.
 $gateReceipt = if (Get-Command Start-StopGateReceipt -ErrorAction SilentlyContinue) { Start-StopGateReceipt -HookInput $hookInput -HookName 'Rules-Check' } else { $null }
+$tsAdvice = ''
 try {
 $cwd = [string](Get-Field $hookInput 'cwd')
 if ([string]::IsNullOrWhiteSpace($cwd) -or -not (Test-Path -LiteralPath $cwd -PathType Container)) {
@@ -102,7 +103,7 @@ $eventName = [string](Get-Field $hookInput 'hook_event_name')
 if ([string]::IsNullOrWhiteSpace($eventName)) {
     $eventName = 'SessionStart'
 }
-if ($eventName -notin @('SessionStart', 'UserPromptSubmit', 'Stop', 'SubagentStop')) {
+if ($eventName -notin @('SessionStart', 'UserPromptSubmit', 'Stop', 'SubagentStop', 'PreToolUse')) {
     exit 0
 }
 $closing = ($eventName -eq 'Stop' -or $eventName -eq 'SubagentStop')
@@ -130,6 +131,14 @@ $clientDirName = '.' + $Client
 
 # ---- optional .env ----
 $config = Read-HookEnv (Join-Path $PSScriptRoot '.env')
+$stateDir = Join-Path $env:LOCALAPPDATA 'HookMaker\state'
+. (Join-Path $PSScriptRoot '_typescriptfirst.ps1')
+$tsAdvice = Get-TypeScriptFirstAdvice -HookInput $hookInput -Root $cwd -EventName $eventName -StateDirectory $stateDir -Client $Client
+if ($eventName -eq 'PreToolUse') {
+    if ($tsAdvice -ne '') { $null = Write-HookResult -EventName $eventName -Kind 'advisory' -Message $tsAdvice }
+    $tsAdvice = ''
+    exit 0
+}
 
 # ---- rules directories: global (home) + local (project) ----
 # USERPROFILE first: Windows PowerShell 5.1 derives $HOME from HOMEDRIVE/HOMEPATH,
@@ -161,9 +170,6 @@ foreach ($set in $ruleSets) {
         $currentEntries[$file.FullName] = $file.FullName + '|' + $file.Length + '|' + $file.LastWriteTimeUtc.Ticks
     }
 }
-
-# ---- state (per project + client) ----
-$stateDir = Join-Path $env:LOCALAPPDATA 'HookMaker\state'
 
 # The exact wording the closing summary must carry. One definition, shared by
 # the pre-task instruction, the closing block message and the detector, so they
@@ -316,6 +322,7 @@ function Get-EvidenceTranscriptFallbackPath {
                 ('RULES CHECK (' + $Client + '): "Rules applied" lists unread rules: ' + ($unread -join ', ') + '.'),
                 'Read each FULL or omit and note unread.'
             ) -join "`n"
+            if ($tsAdvice -ne '') { $reason += "`n" + $tsAdvice; $tsAdvice = '' }
             if ($enforcement -eq 'advisory') { $emit = Write-HookResult -EventName $eventName -Kind 'advisory' -Message $reason; exit $emit.ExitCode }
             $emit = Write-StopBlockResult -HookInput $hookInput -HookName 'Rules-Check' -EventName $eventName -Reason $reason -Condition 'required-workflow'
             exit $emit.ExitCode
@@ -345,6 +352,7 @@ function Get-EvidenceTranscriptFallbackPath {
             # detector - the hook would then clear its own block.
             'Final standalone "Rules applied: <actual files + purpose>"; disclose unread rules, or "Rules applied: none - <reason>".'
         ) -join "`n"
+        if ($tsAdvice -ne '') { $reason += "`n" + $tsAdvice; $tsAdvice = '' }
         if ($enforcement -eq 'advisory') {
             $emit = Write-HookResult -EventName $eventName -Kind 'advisory' -Message $reason
             exit $emit.ExitCode
@@ -363,6 +371,7 @@ function Get-EvidenceTranscriptFallbackPath {
         $minimalNote,
         $script:RulesRequirement
     ) -join "`n"
+    if ($tsAdvice -ne '') { $note += "`n" + $tsAdvice; $tsAdvice = '' }
     $emit = Write-HookResult -EventName $eventName -Kind 'advisory' -Message $note
     exit $emit.ExitCode
 }
@@ -398,7 +407,7 @@ if ($eventName -eq 'UserPromptSubmit' -and (Test-ExplicitResearchPrompt ([string
 }
 
 # Nothing configured and nothing remembered -> silent, zero tokens.
-if ($firstRun -and $currentEntries.Count -eq 0 -and $languageNote -eq '' -and $researchNote -eq '' -and $telegramNote -eq '') {
+if ($firstRun -and $currentEntries.Count -eq 0 -and $languageNote -eq '' -and $researchNote -eq '' -and $telegramNote -eq '' -and $tsAdvice -eq '') {
     exit 0
 }
 
@@ -444,7 +453,7 @@ if ($deepDebug -and $sessionId -ne '' -and (Test-Path -LiteralPath $ddStatePath 
 }
 
 $rulesMoved = ($firstRun -or $newFiles.Count -gt 0 -or $changedFiles.Count -gt 0 -or $removedFiles.Count -gt 0)
-if (-not $rulesMoved -and -not $deepDebug -and -not $finalClosure -and $languageNote -eq '' -and $researchNote -eq '' -and $telegramNote -eq '') {
+if (-not $rulesMoved -and -not $deepDebug -and -not $finalClosure -and $languageNote -eq '' -and $researchNote -eq '' -and $telegramNote -eq '' -and $tsAdvice -eq '') {
     exit 0
 }
 
@@ -537,8 +546,12 @@ try {
 }
 catch { }
 
+if ($tsAdvice -ne '') { [void]$lines.Add($tsAdvice); $tsAdvice = '' }
 $emit = Write-HookResult -EventName $eventName -Kind 'context' -Message ($lines.ToArray() -join "`n")
 exit $emit.ExitCode
 }
 catch { if ($null -ne $gateReceipt) { $gateReceipt.Crashed = $true }; throw }
-finally { if ($null -ne $gateReceipt) { Complete-StopGateReceipt $gateReceipt } }
+finally {
+    if ($null -ne $gateReceipt) { Complete-StopGateReceipt $gateReceipt }
+    if ($tsAdvice -ne '') { $null = Write-HookResult -EventName $eventName -Kind 'advisory' -Message $tsAdvice }
+}

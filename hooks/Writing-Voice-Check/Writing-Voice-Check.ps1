@@ -1,5 +1,5 @@
 # Writing-Voice-Check - every human-readable reply is shaped by the voice skill
-# of its language (global-writing-voice-rules.md): Persian -> `persian`,
+# of its language (global-writing-voice-rules.md): Persian -> both Persian skills,
 # Russian -> `great-russian`, English -> `humanizer:humanizer`.
 #
 # ROLE: ADVISORY on SessionStart/UserPromptSubmit, GATE (blocks once) on Stop
@@ -33,10 +33,12 @@ $config = Read-HookEnv (Join-Path $PSScriptRoot '.env')
 $sessionId = [string](Get-Field $hookInput 'session_id')
 $stateDir = Join-Path $env:LOCALAPPDATA 'HookMaker\state'
 $voiceMap = @{
-    persian = @{ Name = 'Persian'; Key = 'anthropic-skills:persian'; Body = '(?i)[\\/]persian[\\/]SKILL\.md$' }
-    russian = @{ Name = 'Russian'; Key = 'anthropic-skills:great-russian'; Body = '(?i)[\\/]great-russian[\\/]SKILL\.md$' }
-    english = @{ Name = 'English'; Key = 'humanizer:humanizer'; Body = '(?i)[\\/]humanizer[\\/](?:.*[\\/])?SKILL\.md$' }
+    persian = [ordered]@{'anthropic-skills:persian'='(?i)(?:^|[\\/])persian[\\/]SKILL\.md$'; 'persian-writing:persian-writing'='(?i)(?:^|[\\/])persian-writing[\\/](?:.*[\\/])?SKILL\.md$'}
+    russian = @{'anthropic-skills:great-russian'='(?i)[\\/]great-russian[\\/]SKILL\.md$'}
+    english = @{'humanizer:humanizer'='(?i)[\\/]humanizer[\\/](?:.*[\\/])?SKILL\.md$'}
 }
+$voiceNames = @{persian='Persian'; russian='Russian'; english='English'}
+$persianKeys = Format-VoiceKeys @($voiceMap.persian.Keys)
 
 # The script that dominates the typed text decides; a mixed or empty prompt
 # returns '' so the previous decision stands. Russian lives here rather than in
@@ -58,7 +60,7 @@ function Get-VoiceLanguage {
 $note = 'Persian lines: prefix RLM (U+200F) + RLI (U+2067) before leading emoji or English; end with PDI (U+2069), including separate DONE: and REMAINING: paragraphs. Keep English-only lines plain LTR (no marks). Default font: Vazir (Vazirmatn).'
 # ---- SessionStart: the mapping, and a reload duty after compact/resume -------
 if ($eventName -eq 'SessionStart') {
-    $note = 'WRITING VOICE (incl. comments/docstrings): Persian: `anthropic-skills:persian`; Russian: `anthropic-skills:great-russian`; English: `humanizer:humanizer`. Read global-writing-voice-rules.md FULL; load first, Stop blocks missing. ' + $note
+    $note = 'WRITING VOICE: Persian (both): ' + $persianKeys + '; Russian: `anthropic-skills:great-russian`; English: `humanizer:humanizer`. Read global-writing-voice-rules.md FULL; load before prose. ' + $note
     $source = [string](Get-Field $hookInput 'source')
     if ($source -in @('compact', 'resume')) { $note += ' Session ' + $(if ($source -eq 'compact') { 'compacted' } else { 'resumed' }) + ': reload voice skill now.' }
     $emit = Write-HookResult -EventName $eventName -Kind 'context' -Message $note
@@ -78,10 +80,12 @@ if ($eventName -eq 'UserPromptSubmit') {
     if ((',' + $seen + ',').Contains(',' + $language + ',')) { exit 0 }
     try { [void][IO.Directory]::CreateDirectory($stateDir); [IO.File]::WriteAllText($seenPath, ($(if ($seen -eq '') { $language } else { $seen.Trim() + ',' + $language }))) }
     catch { exit 0 }    # an unrecordable once-marker must not become a per-prompt note
-    $entry = $voiceMap[$language]
-    $message = 'VOICE: reply in ' + $entry.Name + ' -> Skill `' + $entry.Key + '` before first sentence; reload after compaction.'
+    $message = 'VOICE: reply in ' + $voiceNames[$language] + ' -> Skill ' + (Format-VoiceKeys @($voiceMap[$language].Keys)) + ' before first sentence; reload after compaction.'
     if ($language -eq 'persian') { $message += ' ' + $note }
-    if ((Get-Command Test-VoiceTelegramBotContext -ErrorAction SilentlyContinue) -and (Test-VoiceTelegramBotContext -Prompt $prompt -ProjectRoot ([string](Get-Field $hookInput 'cwd')))) { $message += ' Telegram log channels stay English-only.' }
+    if (Test-VoiceTelegramBotContext -Prompt $prompt -ProjectRoot ([string](Get-Field $hookInput 'cwd'))) {
+        $message += ' Telegram log channels stay English-only.'
+        if ($language -ne 'persian') { $message += ' Persian bot copy: both ' + $persianKeys + '.' }
+    }
     $emit = Write-HookResult -EventName $eventName -Kind 'context' -Message $message
     exit $emit.ExitCode
 }
@@ -101,41 +105,49 @@ try {
     if (-not $evidence.Ok -or $evidence.Partial) { exit 0 }
 
     $language = ''; $compactions = 0
-    $loaded = @{ persian = $false; russian = $false; english = $false }
+    $loaded = @{}
     $artifacts = New-Object System.Collections.Generic.List[object]
     foreach ($item in @($evidence.Events)) {
         if ($item.Kind -eq 'prompt') { $detected = Get-VoiceLanguage ([string]$item.Value); if ($detected -ne '') { $language = $detected } }
-        elseif ($item.Kind -eq 'compact') { $compactions++; foreach ($k in @($loaded.Keys)) { $loaded[$k] = $false }; $artifacts.Clear() }
+        elseif ($item.Kind -eq 'compact') { $compactions++; $loaded.Clear(); $artifacts.Clear() }
         elseif ($item.Kind -eq 'write' -or ($item.Kind -eq 'shell' -and [string]$item.Value -match $script:VoiceCommitPattern)) { [void]$artifacts.Add($item) }
         elseif ($item.Kind -eq 'skill' -or $item.Kind -eq 'read') {
-            foreach ($k in $voiceMap.Keys) {
-                $entry = $voiceMap[$k]; $value = [string]$item.Value
-                if ($item.Kind -eq 'skill') {
-                    # The bare key or any plugin-qualified form of it (humanizer, humanizer:humanizer).
-                    $bare = ($entry.Key -split ':')[-1]
-                    if ($value -ieq $entry.Key -or $value -ieq $bare -or $value -match ('(?i):' + [regex]::Escape($bare) + '$')) { $loaded[$k] = $true }
+            $value = [string]$item.Value
+            foreach ($map in $voiceMap.Values) {
+                foreach ($key in $map.Keys) {
+                    if ($item.Kind -eq 'skill') {
+                        $bare = ($key -split ':')[-1]
+                        if ($value -ieq $key -or $value -ieq $bare) { $loaded[$key] = $true }
+                    }
+                    elseif ($value -match $map[$key]) { $loaded[$key] = $true }
                 }
-                elseif ($value -match $entry.Body) { $loaded[$k] = $true }
             }
         }
     }
+    $missing = @{}; $languageLoaded = @{}
+    foreach ($lang in $voiceMap.Keys) {
+        $missing[$lang] = @($voiceMap[$lang].Keys | Where-Object { -not $loaded[$_] })
+        $languageLoaded[$lang] = $missing[$lang].Count -eq 0
+    }
 
+    $since = if ($compactions -gt 0) { 'the last compaction' } else { 'start' }
     # Written-text languages: agent-private folders are not judged; the reply
     # language is the gate's, so it is not repeated here.
     $artifactNote = ''
     $cwdText = [string](Get-Field $hookInput 'cwd')
     if (Get-Command Get-VoiceArtifactLanguages -ErrorAction SilentlyContinue) {
         $public = @($artifacts | Where-Object { $_.Kind -ne 'write' -or [string]$_.Value -notmatch '(?i)(^|[\\/])(\.ai|\.claude|\.codex|\.agents|plans)[\\/]' })
-        $missingLangs = @(Get-VoiceArtifactLanguages -Artifacts $public -Loaded $loaded -Detect ${function:Get-VoiceLanguage} -Cwd $cwdText | Where-Object { $_ -ne $language })
-        if ($missingLangs.Count -gt 0 -and (Test-NewGateFingerprint -Name 'WritingVoiceFiles' -Cwd $cwdText -Fingerprint (Get-ShortHash ($sessionId + '|' + ($missingLangs -join ',') + '|' + [string]$compactions)))) {
-            $artifactNote = 'VOICE (written text, incl. code comments/docstrings/help): ' + (@($missingLangs | ForEach-Object { $voiceMap[$_].Name + ' -> Skill `' + $voiceMap[$_].Key + '`' }) -join '; ') + ' not loaded since ' + $(if ($compactions -gt 0) { 'the last compaction' } else { 'start' }) + '; load and re-check.'
+        $missingLangs = @(Get-VoiceArtifactLanguages -Artifacts $public -Loaded $languageLoaded -Detect ${function:Get-VoiceLanguage} -Cwd $cwdText | Where-Object { $_ -ne $language })
+        $artifactKeys = @($missingLangs | Sort-Object | ForEach-Object { $missing[$_] })
+        if ($artifactKeys.Count -gt 0 -and (Test-NewGateFingerprint -Name 'WritingVoiceFiles' -Cwd $cwdText -Fingerprint (Get-ShortHash ($sessionId + '|' + ($artifactKeys -join ',') + '|' + $compactions)))) {
+            $artifactNote = 'VOICE (written text, incl. code comments/docstrings/help): ' + (@($missingLangs | ForEach-Object { $voiceNames[$_] + ' -> Skill ' + (Format-VoiceKeys $missing[$_]) }) -join '; ') + ' not loaded since ' + $since + '; load and re-check.'
         }
     }
     # Router standing order (V94): comment/doc prose added to CODE files is a
     # gate - blocks once when its voice skill was not loaded or omitted from Skills used:.
     if (Get-Command Get-VoiceCommentProse -ErrorAction SilentlyContinue) {
         $codeWrites = @($artifacts | Where-Object { $_.Kind -eq 'write' -and [string]$_.Value -match $script:VoiceCodeFile })
-        $allCommentLangs = @(Get-VoiceArtifactLanguages -Artifacts $codeWrites -Loaded $loaded -Detect ${function:Get-VoiceLanguage} -Cwd $cwdText -All)
+        $allCommentLangs = @(Get-VoiceArtifactLanguages -Artifacts $codeWrites -Loaded $languageLoaded -Detect ${function:Get-VoiceLanguage} -Cwd $cwdText -All)
         $skillsValue = $null
         if ($allCommentLangs.Count -gt 0 -and (Get-Command Get-TaskClosingEvidence -ErrorAction SilentlyContinue)) {
             $closingEv = Get-TaskClosingEvidence -HookInput $hookInput
@@ -144,36 +156,33 @@ try {
                 if ($skillsDecl.Present) { $skillsValue = [string]$skillsDecl.Value }
             }
         }
-        $commentLangs = @($allCommentLangs | Where-Object {
-            $bare = ($voiceMap[$_].Key -split ':')[-1]
-            (-not $loaded[$_]) -or ($null -ne $skillsValue -and $skillsValue -notmatch ('(?i)\b' + [regex]::Escape($bare) + '\b'))
+        $commentKeys = @(foreach ($lang in ($allCommentLangs | Sort-Object)) {
+            foreach ($key in $voiceMap[$lang].Keys) {
+                $bare = ($key -split ':')[-1]
+                if (-not $loaded[$key] -or ($null -ne $skillsValue -and $skillsValue -notmatch ('(?i)(?<![\w-])' + [regex]::Escape($bare) + '(?![\w-])'))) { $key }
+            }
         })
-        if ($commentLangs.Count -gt 0) {
-            $cfp = Get-ShortHash ($sessionId + '|comments|' + ($commentLangs -join ',') + '|' + [string]$compactions + '|' + [string]($null -ne $skillsValue))
+        if ($commentKeys.Count -gt 0) {
+            $cfp = Get-ShortHash ($sessionId + '|comments|' + ($commentKeys -join ',') + '|' + $compactions + '|' + ($null -ne $skillsValue))
             if (Test-NewGateFingerprint -Name 'WritingVoiceComments' -Cwd $cwdText -Fingerprint $cfp) {
-                $keys = (@($commentLangs | ForEach-Object { $voiceMap[$_].Name + ' -> Skill `' + $voiceMap[$_].Key + '`' }) -join '; ')
-                $cmsg = 'WRITING VOICE CHECK: code comments/docstrings/help text were added in ' + $keys + '; no load or "Skills used:" since ' + $(if ($compactions -gt 0) { 'the last compaction' } else { 'start' }) + '. Load, re-check, list in "Skills used:".'
+                $cmsg = 'WRITING VOICE CHECK: code comments/docstrings/help text need ' + (Format-VoiceKeys $commentKeys) + '. Load, re-check, list in "Skills used:".'
                 exit (Write-StopBlockResult -HookInput $hookInput -HookName 'Writing-Voice-Check' -FindingFingerprint $cfp -EventName $eventName -Message $cmsg -Condition 'required-workflow').ExitCode
             }
         }
     }
-    if ($language -eq '' -or $loaded[$language]) {
+    if ($language -eq '' -or $languageLoaded[$language]) {
         if ($artifactNote -ne '') { exit (Write-HookResult -EventName $eventName -Kind 'advisory' -Message $artifactNote).ExitCode }
         exit 0
     }
 
-    # Once per (session, language, compaction count): a new compaction re-arms it.
-    $fingerprint = Get-ShortHash ($sessionId + '|' + $language + '|' + [string]$compactions)
+    # A different missing set or a new compaction re-arms the finding.
+    $keys = Format-VoiceKeys $missing[$language]
+    $fingerprint = Get-ShortHash ($sessionId + '|' + $keys + '|' + $compactions)
     if (-not (Test-NewGateFingerprint -Name 'WritingVoiceCheck' -Cwd ([string](Get-Field $hookInput 'cwd')) -Fingerprint $fingerprint)) {
         if ($artifactNote -ne '') { exit (Write-HookResult -EventName $eventName -Kind 'advisory' -Message $artifactNote).ExitCode }
         exit 0
     }
-    $entry = $voiceMap[$language]
-    $since = if ($compactions -gt 0) { 'the last compaction' } else { 'start' }
-    $blockMessage = @(
-        ('WRITING VOICE CHECK: replies are ' + $entry.Name + '; no `' + $entry.Key + '` load since ' + $since + '.'),
-        ('Load Skill `' + $entry.Key + '` (or SKILL.md) and re-check (global-writing-voice-rules.md).')
-    ) -join "`n"
+    $blockMessage = 'WRITING VOICE CHECK: replies are ' + $voiceNames[$language] + '; no ' + $keys + ' load since ' + $since + '. Load missing Skill keys (or SKILL.md) and re-check.'
     if ($artifactNote -ne '') { $blockMessage += "`n" + $artifactNote }
     $emit = Write-StopBlockResult -HookInput $hookInput -HookName 'Writing-Voice-Check' -FindingFingerprint $fingerprint -EventName $eventName -Message $blockMessage -Condition 'required-workflow'
     exit $emit.ExitCode

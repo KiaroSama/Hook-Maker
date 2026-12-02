@@ -10,7 +10,20 @@
 $script:ComputerUseCallPattern = '(?i)"(?:name|tool_name)"[ \t]*:[ \t]*"(?:mcp__[A-Za-z0-9_.\-]*computer[-_]?use[A-Za-z0-9_.\-]*__[A-Za-z0-9_.\-]+|computer)"'
 $script:AgentDesktopPattern = '(?i)("(?:name|tool_name)"[ \t]*:[ \t]*"mcp__[A-Za-z0-9_.\-]*agent[-_]?desktop[A-Za-z0-9_.\-]*__|"skill"[ \t]*:[ \t]*"[A-Za-z0-9_.\-]*:?agent[-_]?desktop)'
 
-$script:DesktopRouteMessage = 'DESKTOP ROUTE: computer-use called with no earlier agent-desktop attempt. Order: agent-desktop MCP + skill FIRST, browser tools for web, computer-use only as a reported fallback with its reason.'
+$script:AgentDesktopToolPattern = '(?i)^mcp__[A-Za-z0-9_.\-]*agent[-_]?desktop[A-Za-z0-9_.\-]*__'
+$script:DesktopHeadlessRule = 'Cross-platform Headless (semantic_api) first. Never pass --headed unasked or retry headed after POLICY_DENIED or ACTION_NOT_SUPPORTED.'
+$script:DesktopRouteMessage = 'DESKTOP ROUTE: agent-desktop MCP + skill FIRST. Browser tools for web; explain computer-use fallback. ' + $script:DesktopHeadlessRule
+
+function Get-DesktopPreToolNote {
+    param([string]$ToolName, $ToolInput)
+    if ($ToolName -notmatch $script:AgentDesktopToolPattern) { return '' }
+    $headed = [string](Get-Field $ToolInput 'headed') -ieq 'true'
+    foreach ($name in @('args', 'arguments', 'command')) {
+        if ((@(Get-Field $ToolInput $name) -join ' ') -match '(?:^|[\s"''])--headed(?=$|[\s="''])') { $headed = $true; break }
+    }
+    if ($headed) { return ('DESKTOP HEADED: Remove headed:true/--headed unless the user explicitly requested it. ' + $script:DesktopHeadlessRule) }
+    return ('DESKTOP HEADLESS: ' + $script:DesktopHeadlessRule)
+}
 
 # '' or the advisory text. $RawText is the session tail the hook already read.
 function Get-DesktopRouteNote {

@@ -58,6 +58,9 @@ function Add-CompanionRuntimeArtifacts {
     if ($FriendlyName -ceq 'Github-Baseline-Check') {
         Assert-RuntimeSourcesAvailable -ToolRoot $ToolRoot -RelativePaths @('hooks/Github-Baseline-Check/_githubabout.ps1')
     }
+    if ($FriendlyName -ceq 'Rules-Check') {
+        Assert-RuntimeSourcesAvailable -ToolRoot $ToolRoot -RelativePaths @('hooks/Rules-Check/_typescriptfirst.ps1')
+    }
     if ($FriendlyName -ceq 'Cross-Project-.ai-Knowledge-Sync') {
         $syncRoot = 'hooks/Cross-Project-.ai-Knowledge-Sync/'
         Assert-RuntimeSourcesAvailable -ToolRoot $ToolRoot -RelativePaths @(

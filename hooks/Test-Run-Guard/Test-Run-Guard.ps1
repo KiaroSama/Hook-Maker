@@ -302,6 +302,7 @@ $maxWorkers = Get-IntSetting $config 'TEST_GUARD_MAX_WORKERS' 0 0 1024
 $maxBlindSleepSeconds = Get-IntSetting $config 'TEST_GUARD_MAX_BLIND_SLEEP_SECONDS' 30 0 86400
 $advisoryOnly = Get-BoolSetting $config 'TEST_GUARD_ADVISORY_ONLY' $false
 $localApproved = Get-BoolSetting $config 'ALLOW_LOCAL_HEAVY_BUILD' $false
+$headedApproved = Get-BoolSetting $config 'ALLOW_AGENT_DESKTOP_HEADED' $false
 $extraFragments = @(Get-ListSetting $config 'TEST_GUARD_EXTRA_TEST_COMMANDS')
 $neverGuard = @(Get-ListSetting $config 'TEST_GUARD_NEVER_GUARD')
 
@@ -339,9 +340,9 @@ $verdict = Get-CommandVerdict -Tokens $tokens -ExtraFragments $extraFragments -N
 # ---- PreToolUse: the gate --------------------------------------------------
 
 if ($eventName -eq 'PreToolUse') {
-    $localBuild = Get-LocalHeavyBuildFinding -Tokens $tokens -ProjectRoot $projectRoot -Approved:$localApproved
-    if ($null -ne $localBuild -and $localBuild.Kind -eq 'bare-cargo-clean') {
-        Write-Deny -Message ($localBuild.Reason + $configNote) -Condition 'bare-cargo-clean'
+    $localBuild = Get-LocalHeavyBuildFinding -Tokens $tokens -ProjectRoot $projectRoot -Approved:$localApproved -HeadedApproved:$headedApproved
+    if ($null -ne $localBuild -and -not $localBuild.AllowBypass) {
+        Write-Deny -Message ($localBuild.Reason + $configNote) -Condition $localBuild.Kind
     }
     # HM-06: a DIRECT ad hoc blind wait is caught before ordinary test guidance - it is not a
     # test command, it is a timing anti-pattern in the tool command itself. On a

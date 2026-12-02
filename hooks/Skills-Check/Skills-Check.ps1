@@ -587,7 +587,7 @@ if ($eventName -eq 'UserPromptSubmit') {
             $where = ''
             if ($null -ne $m.PSObject.Properties['Path'] -and -not [string]::IsNullOrWhiteSpace([string]$m.Path)) { $where = ' -> ' + (Join-Path $m.Path 'SKILL.md') }
             # Preserve indexed source identity through the visible shortlist.
-            $identity = if ($null -ne $m.PSObject.Properties['InstallationKey']) { '; package=' + $m.InstallationKey + '; version=' + $m.Version } else { '' }
+            $identity = if ($null -ne $m.PSObject.Properties['InstallationKey']) { '; package=' + $m.InstallationKey } else { '' }
             [void]$lines.Add('- ' + $m.Name + ' [' + $m.Where + ']' + $where + $identity)
         }
     }
@@ -657,7 +657,7 @@ if ($hasLibrary) {
 foreach ($routingLine in $script:SkillRoutingLines) { [void]$lines.Add($routingLine) }
 
 # Agents are a separate selection surface; skill discovery cannot prove coverage.
-[void]$lines.Add('Agents: global-agent-rules.md FULL; ' + $(if ($client -eq 'claude') { '.claude/agents' } else { 'native agents' }) + '; installed_plugins.json roots. Gaps UNVERIFIED.')
+[void]$lines.Add('Agents: global-agent-rules.md FULL; ' + $(if ($client -eq 'claude') { '.claude/agents' } else { 'native agents' }) + '; Steering V105: 13 local model-pinned agents. Verify local roster.')
 # Provider/source-aware drift is advisory, never runtime load evidence.
 # Project-local copies remain outside the global catalogue contract.
 $driftNames = @(@($index.Plugin | Where-Object { $_.Status -eq 'enabled' } | ForEach-Object { $_.Name }) +

@@ -90,7 +90,7 @@ try {
     Write-Host '--- SessionStart: the mapping, and a reload duty after compaction/resume ---' -ForegroundColor Cyan
     $p = New-Proj 'Start'
     $rStart = Fire -Cwd $p -EventName 'SessionStart' -SessionId 's1' -Source 'startup'
-    Check 'start: names all three skills' ($rStart.Exit -eq 0 -and $rStart.Out -match 'WRITING VOICE' -and $rStart.Out -match '`anthropic-skills:persian`' -and $rStart.Out -match '`anthropic-skills:great-russian`' -and $rStart.Out -match '`humanizer:humanizer`') ($rStart.Out + $rStart.Err)
+    Check 'start: names both Persian skills and the English/Russian skills' ($rStart.Exit -eq 0 -and $rStart.Out -match 'WRITING VOICE' -and $rStart.Out -match '`anthropic-skills:persian` \+ `persian-writing:persian-writing`' -and $rStart.Out -match '`anthropic-skills:great-russian`' -and $rStart.Out -match '`humanizer:humanizer`') ($rStart.Out + $rStart.Err)
     Check 'start: a fresh session carries no reload line' ($rStart.Out -notmatch 'reload the skill now') $rStart.Out
     $rCompact = Fire -Cwd $p -EventName 'SessionStart' -SessionId 's1' -Source 'compact'
     Check 'start: source=compact adds the reload duty' ($rCompact.Out -match 'compacted: reload voice skill now') $rCompact.Out
@@ -101,7 +101,7 @@ try {
     Write-Host '--- UserPromptSubmit: once per session and language ---' -ForegroundColor Cyan
     $rFa = Fire -Cwd $p -EventName 'UserPromptSubmit' -SessionId 'u1' -Prompt $PersianPrompt
     $faContext = ($rFa.Out | ConvertFrom-Json).hookSpecificOutput.additionalContext
-    Check 'prompt: Persian -> Skill persian' ($faContext -match 'VOICE: reply in Persian -> Skill `anthropic-skills:persian`') ($rFa.Out + $rFa.Err)
+    Check 'prompt: Persian -> both voice skills' ($faContext -match 'VOICE: reply in Persian -> Skill `anthropic-skills:persian` \+ `persian-writing:persian-writing`') ($rFa.Out + $rFa.Err)
     foreach ($event in @(@('SessionStart', $rStart.Out), @('UserPromptSubmit', $rFa.Out))) {
         $eventName, $text = $event
         Check ('Persian guidance names direction, separate closing lines, English and font: ' + $eventName) (
@@ -118,7 +118,7 @@ try {
     $rOther = Fire -Cwd $p -EventName 'UserPromptSubmit' -SessionId 'u3' -Prompt $OtherPrompt
     Check 'prompt: an unmapped language is silent' ($rOther.Exit -eq 0 -and $rOther.Out -eq '') $rOther.Out
     $rTg = Fire -Cwd $p -EventName 'UserPromptSubmit' -SessionId 'u4' -Prompt 'please add /language to the Telegram bot'
-    Check 'prompt: Telegram bot prompt adds the English-only log channel note' ($rTg.Out -match 'Telegram log channels stay English-only') $rTg.Out
+    Check 'prompt: Telegram bot names both Persian writing skills and English log channels' ($rTg.Out -match 'Telegram log channels stay English-only' -and $rTg.Out -match 'anthropic-skills:persian' -and $rTg.Out -match 'persian-writing:persian-writing') $rTg.Out
     $tgDir = New-Proj 'TgManifest'
     [IO.File]::WriteAllText((Join-Path $tgDir 'package.json'), '{"dependencies":{"grammy":"1.0.0"}}')
     $rTgM = Fire -Cwd $tgDir -EventName 'UserPromptSubmit' -SessionId 'u5' -Prompt $EnglishPrompt
@@ -129,13 +129,17 @@ try {
     Write-Host '--- Stop gate over the complete transcript ---' -ForegroundColor Cyan
     $g = New-Proj 'GateFa'
     $rNo = Fire -Cwd $g -SessionId 'g-fa' -TranscriptPath (New-VoiceTranscript 'g-fa' @("prompt:$PersianPrompt"))
-    Check 'gate: Persian replies, no persian load -> blocked' ($rNo.Out -match $blockPattern -and $rNo.Out -match 'WRITING VOICE CHECK: replies are Persian; no `anthropic-skills:persian` load since start') ($rNo.Out + $rNo.Err)
+    Check 'gate: Persian replies name both missing keys' ($rNo.Out -match $blockPattern -and $rNo.Out -match 'replies are Persian; no `anthropic-skills:persian` \+ `persian-writing:persian-writing` load since start') ($rNo.Out + $rNo.Err)
     $rNoAgain = Fire -Cwd $g -SessionId 'g-fa' -TranscriptPath (New-VoiceTranscript 'g-fa2' @("prompt:$PersianPrompt"))
     Check 'gate: the unchanged finding is not refused twice' ($rNoAgain.Out -notmatch $blockPattern) $rNoAgain.Out
-    $rOk = Fire -Cwd (New-Proj 'GateFaOk') -SessionId 'g-fa-ok' -TranscriptPath (New-VoiceTranscript 'g-fa-ok' @("prompt:$PersianPrompt", 'skill:persian'))
-    Check 'gate: Persian with Skill persian -> silent' ($rOk.Exit -eq 0 -and $rOk.Out -eq '') ($rOk.Out + $rOk.Err)
+    $rOk = Fire -Cwd (New-Proj 'GateFaOk') -SessionId 'g-fa-ok' -TranscriptPath (New-VoiceTranscript 'g-fa-ok' @("prompt:$PersianPrompt", 'skill:persian', 'skill:persian-writing:persian-writing'))
+    Check 'gate: both Persian skills -> silent' ($rOk.Exit -eq 0 -and $rOk.Out -eq '') ($rOk.Out + $rOk.Err)
+    foreach ($case in @(@{ Load='anthropic-skills:persian'; Missing='persian-writing:persian-writing' }, @{ Load='persian-writing:persian-writing'; Missing='anthropic-skills:persian' })) {
+        $rHalf = Fire -Cwd $g -SessionId 'g-fa' -TranscriptPath (New-VoiceTranscript 'g-half' @("prompt:$PersianPrompt", ('skill:' + $case.Load)))
+        Check ('gate: changed missing set names only ' + $case.Missing) ($rHalf.Out -match $blockPattern -and $rHalf.Out.Contains($case.Missing) -and -not $rHalf.Out.Contains($case.Load)) $rHalf.Out
+    }
     $rWrong = Fire -Cwd (New-Proj 'GateWrong') -SessionId 'g-wrong' -TranscriptPath (New-VoiceTranscript 'g-wrong' @("prompt:$PersianPrompt", 'skill:humanizer:humanizer'))
-    Check 'gate: the wrong language''s skill does not clear it' ($rWrong.Out -match 'no `anthropic-skills:persian` load') $rWrong.Out
+    Check 'gate: the wrong language''s skill does not clear it' ($rWrong.Out -match 'no `anthropic-skills:persian` \+ `persian-writing:persian-writing` load') $rWrong.Out
     $rRuNo = Fire -Cwd (New-Proj 'GateRu') -SessionId 'g-ru' -TranscriptPath (New-VoiceTranscript 'g-ru' @("prompt:$RussianPrompt"))
     Check 'gate: Russian without great-russian -> blocked' ($rRuNo.Out -match 'replies are Russian; no `anthropic-skills:great-russian` load') $rRuNo.Out
     $rEnOk = Fire -Cwd (New-Proj 'GateEn') -SessionId 'g-en' -TranscriptPath (New-VoiceTranscript 'g-en' @("prompt:$EnglishPrompt", 'skill:humanizer:humanizer'))
@@ -145,16 +149,17 @@ try {
     $rLatest = Fire -Cwd (New-Proj 'GateLatest') -SessionId 'g-latest' -TranscriptPath (New-VoiceTranscript 'g-latest' @("prompt:$EnglishPrompt", 'skill:humanizer:humanizer', "prompt:$PersianPrompt"))
     Check 'gate: the newest typed prompt decides the language' ($rLatest.Out -match 'replies are Persian') $rLatest.Out
 
-    $rCompactGate = Fire -Cwd (New-Proj 'GateCompact') -SessionId 'g-c' -TranscriptPath (New-VoiceTranscript 'g-c' @("prompt:$PersianPrompt", 'skill:persian', 'compact', "prompt:$PersianPrompt"))
+    $rCompactGate = Fire -Cwd (New-Proj 'GateCompact') -SessionId 'g-c' -TranscriptPath (New-VoiceTranscript 'g-c' @("prompt:$PersianPrompt", 'skill:persian', 'skill:persian-writing:persian-writing', 'compact', "prompt:$PersianPrompt"))
     Check 'gate: a load before the last compaction does not count' ($rCompactGate.Out -match 'since the last compaction') $rCompactGate.Out
-    $rReload = Fire -Cwd (New-Proj 'GateReload') -SessionId 'g-r' -TranscriptPath (New-VoiceTranscript 'g-r' @("prompt:$PersianPrompt", 'compact', 'skill:persian'))
+    $rReload = Fire -Cwd (New-Proj 'GateReload') -SessionId 'g-r' -TranscriptPath (New-VoiceTranscript 'g-r' @("prompt:$PersianPrompt", 'compact', 'skill:persian', 'skill:persian-writing:persian-writing'))
     Check 'gate: a reload after the compaction clears it' ($rReload.Out -eq '') $rReload.Out
     $rCompactOnly = Fire -Cwd (New-Proj 'GateSummaryText') -SessionId 'g-s' -TranscriptPath (New-VoiceTranscript 'g-s' @('compact', "prompt:$EnglishPrompt", 'skill:humanizer:humanizer'))
     Check 'gate: the English compaction summary is not a typed prompt' ($rCompactOnly.Out -eq '') $rCompactOnly.Out
 
     $body = 'C:\Users\x\AppData\Local\skills-plugin\a\b\skills\persian\SKILL.md'
-    $rBody = Fire -Cwd (New-Proj 'GateBody') -SessionId 'g-b' -TranscriptPath (New-VoiceTranscript 'g-b' @("prompt:$PersianPrompt", "read:$body"))
-    Check 'gate: reading the skill body counts as a load (Codex route)' ($rBody.Out -eq '') $rBody.Out
+    $writingBody = 'C:\Users\x\.claude\plugins\cache\persian-writing\persian-writing\1.4.0\SKILL.md'
+    $rBody = Fire -Cwd (New-Proj 'GateBody') -SessionId 'g-b' -TranscriptPath (New-VoiceTranscript 'g-b' @("prompt:$PersianPrompt", "read:$body", "read:$writingBody"))
+    Check 'gate: both skill body reads count (Codex/Hermes route)' ($rBody.Out -eq '') $rBody.Out
     $hBody = 'C:\Users\x\.claude\plugins\cache\humanizer\humanizer\1.2.0\SKILL.md'
     $rHBody = Fire -Cwd (New-Proj 'GateHBody') -SessionId 'g-hb' -TranscriptPath (New-VoiceTranscript 'g-hb' @("prompt:$EnglishPrompt", "read:$hBody"))
     Check 'gate: a humanizer SKILL.md read counts for English' ($rHBody.Out -eq '') $rHBody.Out
@@ -165,7 +170,7 @@ try {
     Check 'gate: SubagentStop is never refused' ($rSub.Exit -eq 0 -and $rSub.Out -eq '') $rSub.Out
     $rNone = Fire -Cwd (New-Proj 'GateNone') -SessionId 'g-n'
     Check 'gate: no transcript is unknown evidence - silent' ($rNone.Exit -eq 0 -and $rNone.Out -eq '') $rNone.Out
-    $rOwn = Fire -Cwd (New-Proj 'GateOwn') -SessionId 'g-own' -TranscriptPath (New-VoiceTranscript 'g-own' @("prompt:$PersianPrompt", 'skill:persian', "prompt:WRITING VOICE CHECK: replies are English; no load"))
+    $rOwn = Fire -Cwd (New-Proj 'GateOwn') -SessionId 'g-own' -TranscriptPath (New-VoiceTranscript 'g-own' @("prompt:$PersianPrompt", 'skill:persian', 'skill:persian-writing:persian-writing', "prompt:WRITING VOICE CHECK: replies are English; no load"))
     Check 'gate: the hook''s own refusal is not a typed English prompt' ($rOwn.Out -eq '') $rOwn.Out
 
     Write-Host ''
@@ -173,33 +178,33 @@ try {
     $wf = New-Proj 'WrittenEn'
     $readme = Join-Path $wf 'README.md'
     [System.IO.File]::WriteAllText($readme, "# Tool`n`nThis tool converts files and writes a report for the user.`n", (New-Object System.Text.UTF8Encoding($false)))
-    $rW = Fire -Cwd $wf -SessionId 'w-en' -TranscriptPath (New-VoiceTranscript 'w-en' @("prompt:$PersianPrompt", 'skill:persian', "write:$readme"))
+    $rW = Fire -Cwd $wf -SessionId 'w-en' -TranscriptPath (New-VoiceTranscript 'w-en' @("prompt:$PersianPrompt", 'skill:persian', 'skill:persian-writing:persian-writing', "write:$readme"))
     Check 'written: an English README in a Persian session without humanizer -> advisory' ($rW.Out -match 'VOICE \(written text, incl\. code comments/docstrings/help\): English -> Skill `humanizer:humanizer`' -and $rW.Out -notmatch $blockPattern) ($rW.Out + $rW.Err)
-    $rW2 = Fire -Cwd $wf -SessionId 'w-en' -TranscriptPath (New-VoiceTranscript 'w-en2' @("prompt:$PersianPrompt", 'skill:persian', "write:$readme"))
+    $rW2 = Fire -Cwd $wf -SessionId 'w-en' -TranscriptPath (New-VoiceTranscript 'w-en2' @("prompt:$PersianPrompt", 'skill:persian', 'skill:persian-writing:persian-writing', "write:$readme"))
     Check 'written: the same finding is said once' ($rW2.Out -eq '') $rW2.Out
-    $rWOk = Fire -Cwd $wf -SessionId 'w-ok' -TranscriptPath (New-VoiceTranscript 'w-ok' @("prompt:$PersianPrompt", 'skill:persian', 'skill:humanizer:humanizer', "write:$readme"))
+    $rWOk = Fire -Cwd $wf -SessionId 'w-ok' -TranscriptPath (New-VoiceTranscript 'w-ok' @("prompt:$PersianPrompt", 'skill:persian', 'skill:persian-writing:persian-writing', 'skill:humanizer:humanizer', "write:$readme"))
     Check 'written: humanizer loaded -> silent' ($rWOk.Out -eq '') $rWOk.Out
-    $rWC = Fire -Cwd $wf -SessionId 'w-commit' -TranscriptPath (New-VoiceTranscript 'w-commit' @("prompt:$PersianPrompt", 'skill:persian', 'bash:git commit -m "fix: repair the parser for empty input"'))
+    $rWC = Fire -Cwd $wf -SessionId 'w-commit' -TranscriptPath (New-VoiceTranscript 'w-commit' @("prompt:$PersianPrompt", 'skill:persian', 'skill:persian-writing:persian-writing', 'bash:git commit -m "fix: repair the parser for empty input"'))
     Check 'written: English commit prose without humanizer -> advisory' ($rWC.Out -match 'VOICE \(written text, incl\. code comments/docstrings/help\): English') $rWC.Out
     $code = Join-Path $wf 'tool.ps1'
     [System.IO.File]::WriteAllText($code, "Write-Host 'converts files'`n", (New-Object System.Text.UTF8Encoding($false)))
-    $rWCode = Fire -Cwd $wf -SessionId 'w-code' -TranscriptPath (New-VoiceTranscript 'w-code' @("prompt:$PersianPrompt", 'skill:persian', "write:$code"))
+    $rWCode = Fire -Cwd $wf -SessionId 'w-code' -TranscriptPath (New-VoiceTranscript 'w-code' @("prompt:$PersianPrompt", 'skill:persian', 'skill:persian-writing:persian-writing', "write:$code"))
     Check 'written: code files are never judged' ($rWCode.Out -eq '') $rWCode.Out
-    $rWCompact = Fire -Cwd $wf -SessionId 'w-cmp' -TranscriptPath (New-VoiceTranscript 'w-cmp' @("prompt:$PersianPrompt", "write:$readme", 'compact', "prompt:$PersianPrompt", 'skill:persian'))
+    $rWCompact = Fire -Cwd $wf -SessionId 'w-cmp' -TranscriptPath (New-VoiceTranscript 'w-cmp' @("prompt:$PersianPrompt", "write:$readme", 'compact', "prompt:$PersianPrompt", 'skill:persian', 'skill:persian-writing:persian-writing'))
     Check 'written: text written before the last compaction is not re-judged' ($rWCompact.Out -eq '') $rWCompact.Out
     # Order 106 step 5a: comment/doc prose in code is voice-gated (blocks once); the bare key still counts.
     $commentAdd = "# Converts every input file and writes one report for the user to read.`nWrite-Host 'x'"
-    $rCm = Fire -Cwd $wf -SessionId 'w-cm' -TranscriptPath (New-VoiceTranscript 'w-cm' @("prompt:$PersianPrompt", 'skill:persian', "writec:$code|$commentAdd"))
-    Check '106 5a: English code comment without humanizer -> blocks once' ($rCm.Out -match $blockPattern -and $rCm.Out -match 'code comments/docstrings/help text were added in English') ($rCm.Out + $rCm.Err)
-    $rCm2 = Fire -Cwd $wf -SessionId 'w-cm' -TranscriptPath (New-VoiceTranscript 'w-cm2' @("prompt:$PersianPrompt", 'skill:persian', "writec:$code|$commentAdd"))
+    $rCm = Fire -Cwd $wf -SessionId 'w-cm' -TranscriptPath (New-VoiceTranscript 'w-cm' @("prompt:$PersianPrompt", 'skill:persian', 'skill:persian-writing:persian-writing', "writec:$code|$commentAdd"))
+    Check '106 5a: English code comment without humanizer -> blocks once' ($rCm.Out -match $blockPattern -and $rCm.Out -match 'code comments/docstrings/help text need `humanizer:humanizer`') ($rCm.Out + $rCm.Err)
+    $rCm2 = Fire -Cwd $wf -SessionId 'w-cm' -TranscriptPath (New-VoiceTranscript 'w-cm2' @("prompt:$PersianPrompt", 'skill:persian', 'skill:persian-writing:persian-writing', "writec:$code|$commentAdd"))
     Check '106 5a: the comment finding is not refused twice' ($rCm2.Out -notmatch $blockPattern) $rCm2.Out
-    $rCmOk = Fire -Cwd $wf -SessionId 'w-cm-ok' -TranscriptPath (New-VoiceTranscript 'w-cm-ok' @("prompt:$PersianPrompt", 'skill:anthropic-skills:persian', 'skill:humanizer:humanizer', "writec:$code|$commentAdd"))
+    $rCmOk = Fire -Cwd $wf -SessionId 'w-cm-ok' -TranscriptPath (New-VoiceTranscript 'w-cm-ok' @("prompt:$PersianPrompt", 'skill:anthropic-skills:persian', 'skill:persian-writing:persian-writing', 'skill:humanizer:humanizer', "writec:$code|$commentAdd"))
     Check '106 5a: comment with humanizer loaded and qualified persian key -> silent' ($rCmOk.Out -eq '') ($rCmOk.Out + $rCmOk.Err)
-    $rCmUnlisted = Fire -Cwd $wf -SessionId 'w-cm-unlisted' -TranscriptPath (New-VoiceTranscript 'w-cm-unlisted' @("prompt:$PersianPrompt", 'skill:anthropic-skills:persian', 'skill:humanizer:humanizer', "writec:$code|$commentAdd") "Done.`nSkills used: anthropic-skills:persian")
+    $rCmUnlisted = Fire -Cwd $wf -SessionId 'w-cm-unlisted' -TranscriptPath (New-VoiceTranscript 'w-cm-unlisted' @("prompt:$PersianPrompt", 'skill:anthropic-skills:persian', 'skill:persian-writing:persian-writing', 'skill:humanizer:humanizer', "writec:$code|$commentAdd") "Done.`nSkills used: anthropic-skills:persian")
     Check '107 5a: comment with humanizer loaded but omitted from Skills used: -> blocks once' ($rCmUnlisted.Out -match $blockPattern -and $rCmUnlisted.Out -match 'Skills used:') ($rCmUnlisted.Out + $rCmUnlisted.Err)
-    $rCmListed = Fire -Cwd $wf -SessionId 'w-cm-listed' -TranscriptPath (New-VoiceTranscript 'w-cm-listed' @("prompt:$PersianPrompt", 'skill:anthropic-skills:persian', 'skill:humanizer:humanizer', "writec:$code|$commentAdd") "Done.`nSkills used: anthropic-skills:persian, humanizer:humanizer")
+    $rCmListed = Fire -Cwd $wf -SessionId 'w-cm-listed' -TranscriptPath (New-VoiceTranscript 'w-cm-listed' @("prompt:$PersianPrompt", 'skill:anthropic-skills:persian', 'skill:persian-writing:persian-writing', 'skill:humanizer:humanizer', "writec:$code|$commentAdd") "Done.`nSkills used: anthropic-skills:persian, humanizer:humanizer")
     Check '107 5a: comment with humanizer loaded AND listed in Skills used: -> silent' ($rCmListed.Out -eq '') ($rCmListed.Out + $rCmListed.Err)
-    $rCmCode = Fire -Cwd $wf -SessionId 'w-cm-code' -TranscriptPath (New-VoiceTranscript 'w-cm-code' @("prompt:$PersianPrompt", 'skill:persian', "writec:$code|Write-Host 'converts files for the user'"))
+    $rCmCode = Fire -Cwd $wf -SessionId 'w-cm-code' -TranscriptPath (New-VoiceTranscript 'w-cm-code' @("prompt:$PersianPrompt", 'skill:persian', 'skill:persian-writing:persian-writing', "writec:$code|Write-Host 'converts files for the user'"))
     Check '106 5a: code without comments is not judged' ($rCmCode.Out -eq '') $rCmCode.Out
 
     Write-Host ''

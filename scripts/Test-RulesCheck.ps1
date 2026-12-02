@@ -377,6 +377,44 @@ try {
     Check 'unchanged final-closure guidance is silent on the same session' ($r.Exit -eq 0 -and $r.Out -eq '') $r.Out
 
     # =====================================================================
+    Write-Host '--- TypeScript-first guidance on file writes and transcript ---' -ForegroundColor Cyan
+    $tsRepo = Join-Path $Work 'ts workspace'; [void][IO.Directory]::CreateDirectory($tsRepo)
+    [IO.File]::WriteAllText((Join-Path $tsRepo 'package.json'), '{}')
+    function Invoke-TsWrite {
+        param([string]$Root, [string]$File, [string]$Session = 'ts-write', [string]$Tool = 'Write')
+        $payload = @{ cwd=$Root; hook_event_name='PreToolUse'; session_id=$Session; tool_name=$Tool; tool_input=@{file_path=$File} } | ConvertTo-Json -Depth 4
+        return (Fire -Cwd $Root -RawStdin $payload)
+    }
+    foreach ($file in @('dist/app.js', 'build/app.js', 'out/app.js', '.next/app.js', '.nuxt/app.js', '.output/app.js', 'node_modules/x.js', 'coverage/x.js', '.svelte-kit/x.js', 'vendor/x.js', 'src/app.min.js', 'src/app.generated.js', 'src/app.bundle.js', 'eslint.config.js', 'vite.config.mjs', '.prettierrc.cjs', 'src/app.ts', '../outside.js')) {
+        $r = Invoke-TsWrite $tsRepo $file
+        Check ('TypeScript guidance excludes ' + $file) ($r.Exit -eq 0 -and $r.Out -eq '') $r.Out
+    }
+    $r = Invoke-TsWrite $tsRepo 'src/app.js'
+    $tsNote = Get-AdditionalContext $r.Out
+    Check 'first-party JS write gets the TypeScript policy without a deny' (
+        $tsNote.Contains('TypeScript-First Development Policy') -and $tsNote.Contains('"strict": true') -and
+        $tsNote.Contains('no any or @ts-ignore') -and $r.Out -notmatch '"permissionDecision"|"decision"') $r.Out
+    $r = Invoke-TsWrite $tsRepo 'src/app.jsx' -Tool Edit
+    Check 'the same session receives no duplicate TypeScript advisory' ($r.Exit -eq 0 -and $r.Out -eq '') $r.Out
+    $r = Invoke-TsWrite $tsRepo 'test/app.test.cjs' -Session 'ts-new' -Tool MultiEdit
+    Check 'a new session catches JS tests through MultiEdit' ($r.Out -match 'TypeScript-First Development Policy') $r.Out
+    foreach ($manifest in @('Cargo.toml','pyproject.toml')) {
+        $otherRepo = Join-Path $Work ($manifest + '-only'); [void][IO.Directory]::CreateDirectory($otherRepo)
+        [IO.File]::WriteAllText((Join-Path $otherRepo $manifest), '')
+        $r = Invoke-TsWrite $otherRepo 'src/app.js'
+        Check ('TypeScript policy stays silent in ' + $manifest + '-only project') ($r.Exit -eq 0 -and $r.Out -eq '') $r.Out
+    }
+    $r = Fire -Cwd $tsRepo -RawStdin (New-PromptStdin $tsRepo 'Create a JavaScript test file.' 'ts-prompt')
+    Check 'JS creation prompt gets workspace guidance' ($r.Out -match 'TypeScript-First Development Policy') $r.Out
+    $tsTranscript = Join-Path $Work 'ts-write.jsonl'
+    [IO.File]::WriteAllText($tsTranscript, '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Write","input":{"file_path":"src/app.mjs"}}]}}')
+    $tsStop = @{ cwd=$tsRepo; hook_event_name='Stop'; session_id='ts-stop'; transcript_path=$tsTranscript } | ConvertTo-Json -Depth 4
+    $r = Fire -Cwd $tsRepo -RawStdin $tsStop
+    Check 'Stop recognizes first-party JS transcript writes without making TypeScript a gate' (
+        $r.Out -match 'TypeScript-First Development Policy' -and $r.Out -notmatch '"decision"') $r.Out
+    $r = Fire -Cwd $tsRepo -RawStdin $tsStop
+    Check 'unchanged Stop does not repeat TypeScript guidance' ($r.Exit -eq 0 -and $r.Out -notmatch 'TypeScript-First Development Policy') $r.Out
+
     Write-Host '--- closing half: the "Rules applied:" confirmation at Stop/SubagentStop ---' -ForegroundColor Cyan
     # A JSONL session transcript, written the way a client writes one: each entry
     # is a JSON object on its own line, so a real newline inside a message
