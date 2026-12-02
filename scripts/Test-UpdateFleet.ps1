@@ -178,7 +178,11 @@ try {
     $firstUpdated = @()
     while ([DateTime]::UtcNow -lt $deadline -and -not $interrupted.HasExited) {
         if (Test-Path -LiteralPath $killLog) {
-            $firstUpdated = @(Get-UpdatedLabels ([System.IO.File]::ReadAllText($killLog)))
+            # Poll with ReadWrite sharing: the child appends to $killLog while running.
+            try {
+                $fs = [System.IO.File]::Open($killLog, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+                try { $sr = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::UTF8); try { $firstUpdated = @(Get-UpdatedLabels ($sr.ReadToEnd())) } finally { $sr.Dispose() } } finally { $fs.Dispose() }
+            } catch [System.IO.IOException] { }
             if ($firstUpdated.Count -gt 0) { break }
         }
         Start-Sleep -Milliseconds 100
