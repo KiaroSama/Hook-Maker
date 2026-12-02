@@ -346,7 +346,7 @@ try {
     $relBuild = Invoke-LocationHook -Client 'claude' -Payload @{ hook_event_name = 'PreToolUse'; cwd = $Project; session_id = 'v103-rel'; tool_name = 'Bash'; tool_input = @{ command = 'cargo build --release' } }
     Check 'V103: cargo build --release advises GitHub Actions CI and one <project>/bin/ binary' ($relBuild.Exit -eq 0 -and $relBuild.Out -match 'GitHub Actions CI' -and $relBuild.Out -match '<project>/bin/') $relBuild.Out
     $relCopy = Invoke-LocationHook -Client 'claude' -Payload @{ hook_event_name = 'PreToolUse'; cwd = $Project; session_id = 'v103-cp'; tool_name = 'Bash'; tool_input = @{ command = 'cp target/release/app.exe dist/app.exe' } }
-    Check 'V103: copying a target/release .exe advises the single bin/ binary' ($relCopy.Exit -eq 0 -and $relCopy.Out -match 'ONE binary in <project>/bin/') $relCopy.Out
+    Check 'V103: copying a target/release .exe advises the single bin/ binary' ($relCopy.Exit -eq 0 -and $relCopy.Out -match 'one project-named <project>/bin/<project>\.exe') $relCopy.Out
     $cargoCheck = Invoke-LocationHook -Client 'claude' -Payload @{ hook_event_name = 'PreToolUse'; cwd = $Project; session_id = 'v104-chk'; tool_name = 'Bash'; tool_input = @{ command = 'cargo check' } }
     Check 'V104: debug Cargo advisories name GitHub Actions and the single binary' ($cargoCheck.Exit -eq 0 -and $cargoCheck.Out -match 'GitHub Actions' -and $cargoCheck.Out -match '<project>/bin/') $cargoCheck.Out
     foreach ($file in @(Get-ChildItem -LiteralPath (Split-Path -Parent $Hook) -Filter '*.ps1') +@(Get-Item (Join-Path $HooksRoot '_commandtokens.ps1'))) {
