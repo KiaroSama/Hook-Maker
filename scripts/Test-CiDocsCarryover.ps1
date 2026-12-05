@@ -26,6 +26,7 @@ function Invoke-GhBounded {
     $script:Calls++; $global:LASTEXITCODE = 0
     $endpoint = $ArgumentList[1]
     if ($script:Case -eq 'api-fail') { $global:LASTEXITCODE = 1; return '' }
+    if ($endpoint -ceq 'repos/owner/repo') { return '{"full_name":"owner/repo","visibility":"public","private":false}' }
     if ($endpoint -match '/rules/branches/') {
         if ($script:Case -eq 'rules-fail') { $global:LASTEXITCODE = 1; return '' }
         if ($script:Case -eq 'rules-required') { return '[{"type":"required_status_checks"}]' }

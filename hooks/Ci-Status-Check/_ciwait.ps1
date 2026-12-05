@@ -19,6 +19,10 @@ function Update-CiWaitReceipt {
     $answer = [pscustomobject]@{ Admitted=$false; Receipt=$null; Ok=$false }
     $lock=$null; $temporary=''
     try {
+        # Compare instants with the same type on both PowerShell editions.
+        $nowUtc = ConvertTo-CiUtcTime $Now
+        if ($null -eq $nowUtc) { return $answer }
+        $ownerUtc = if ($OwnerPid -gt 0 -and $OwnerStartedUtc -ne [DateTime]::MinValue) { ConvertTo-CiUtcTime $OwnerStartedUtc }
         if (-not [IO.File]::Exists($Path) -and $Action -in @('observe','heartbeat','close')) { $answer.Ok=$true; return $answer }
         [void][IO.Directory]::CreateDirectory((Split-Path -Parent $Path))
         $clock=[Diagnostics.Stopwatch]::StartNew()
@@ -35,25 +39,25 @@ function Update-CiWaitReceipt {
             if ($null -eq $receipt -or $receipt.sha -cne $Sha -or $receipt.schema -ne 1 -or $receipt.ownerPid -lt 0 -or
                 $receipt.continued -isnot [bool] -or $receipt.outcome -cnotin @('pending','success','failed','approval-required','unverified','billing','tip-moved','deadline','owner-lost')) { return $answer }
         } else {
-            $receipt=[pscustomobject][ordered]@{ schema=1; sha=$Sha; firstUtc=$Now.ToString('o'); deadlineUtc=$Now.AddMinutes(30).ToString('o'); outcome='pending'; ownerPid=0; ownerStartedUtc=''; heartbeatUtc=''; continued=$false; reporter='' }
+            $receipt=[pscustomobject][ordered]@{ schema=1; sha=$Sha; firstUtc=$nowUtc.ToString('o'); deadlineUtc=$nowUtc.AddMinutes(30).ToString('o'); outcome='pending'; ownerPid=0; ownerStartedUtc=''; heartbeatUtc=''; continued=$false; reporter='' }
         }
         $due=ConvertTo-CiUtcTime $receipt.deadlineUtc
         $first = ConvertTo-CiUtcTime $receipt.firstUtc
         if ($null -eq $first -or $null -eq $due -or $due -ne $first.AddMinutes(30)) { return $answer }
         $changed=-not $exists
         if ($receipt.outcome -ceq 'pending') {
-            $terminal=''; $started=$OwnerStartedUtc.ToUniversalTime().ToString('o')
-            $owner=$OwnerPid -gt 0 -and $receipt.ownerPid -eq $OwnerPid -and (ConvertTo-CiUtcTime $receipt.ownerStartedUtc) -eq ([DateTimeOffset]($OwnerStartedUtc.ToUniversalTime()))
-            if ($Now -ge $due) { $terminal='deadline' }
+            $terminal=''
+            $owner=$null -ne $ownerUtc -and $receipt.ownerPid -eq $OwnerPid -and $ownerUtc -eq (ConvertTo-CiUtcTime $receipt.ownerStartedUtc)
+            if ($nowUtc -ge $due) { $terminal='deadline' }
             elseif ($receipt.ownerPid -gt 0) {
                 $heartbeat=ConvertTo-CiUtcTime $receipt.heartbeatUtc
-                if ($null -eq $heartbeat -or $heartbeat.AddSeconds(120) -le $Now -or -not (Test-CiWaitOwner $receipt)) { $terminal='owner-lost' }
+                if ($null -eq $heartbeat -or $heartbeat.AddSeconds(120) -le $nowUtc -or -not (Test-CiWaitOwner $receipt)) { $terminal='owner-lost' }
             }
             if ($terminal -eq '') {
                 switch ($Action) {
                     'continue' { if (-not $NoContinuation -and -not $receipt.continued -and $receipt.ownerPid -eq 0) { $receipt.continued=$true; $answer.Admitted=$true; $changed=$true } }
-                    'claim' { if ($receipt.ownerPid -eq 0 -and $OwnerPid -gt 0) { $receipt.ownerPid=$OwnerPid; $receipt.ownerStartedUtc=$started; $receipt.heartbeatUtc=$Now.ToString('o'); $answer.Admitted=$true; $changed=$true } }
-                    'heartbeat' { if ($owner) { $receipt.heartbeatUtc=$Now.ToString('o'); $answer.Admitted=$true; $changed=$true } }
+                    'claim' { if ($receipt.ownerPid -eq 0 -and $null -ne $ownerUtc) { $receipt.ownerPid=$OwnerPid; $receipt.ownerStartedUtc=$ownerUtc.ToString('o'); $receipt.heartbeatUtc=$nowUtc.ToString('o'); $answer.Admitted=$true; $changed=$true } }
+                    'heartbeat' { if ($owner) { $receipt.heartbeatUtc=$nowUtc.ToString('o'); $answer.Admitted=$true; $changed=$true } }
                     'close' { if ($owner -or $receipt.ownerPid -eq 0) { $terminal=$Outcome } }
                 }
             }

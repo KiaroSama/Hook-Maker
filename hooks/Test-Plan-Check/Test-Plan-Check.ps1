@@ -489,8 +489,8 @@ $lines = New-Object System.Collections.Generic.List[string]
 [void]$lines.Add('- Bound wall + idle/no-progress; no blind sleeps (use signal/readiness/bounded poll).')
 [void]$lines.Add('- Workers max(2,min(8,cores-2)); no nesting; reap owned tree/temp/state.')
 [void]$lines.Add('- Discover suites dynamically; map every suite to CI; CPU!=hang (kill on bound/stall).')
-[void]$lines.Add('- One final exact pushed-SHA hosted CI batch: public GitHub-hosted; private Linux sengi.run and Windows circleci.com. If a provider cannot run, ask the operator. Billing is not local approval.')
-[void]$lines.Add('- Local CI, tests and builds (including debug/release Cargo) require explicit repository/task consent. Cache-free: cargo fmt --check, git diff --check. No bare cargo clean; use --workspace or -p, --dry-run first. ONE binary in <project>/bin/.')
+[void]$lines.Add('- One final exact pushed-SHA hosted CI batch: public GitHub Actions (GitHub-hosted); private Linux sengi.run and Windows circleci.com. If a provider cannot run, ask the operator. Billing is not local approval.')
+[void]$lines.Add('- Local CI, tests and builds (including debug/release Cargo) require explicit repository/task consent. Debug tests plus Clippy once left 24.16 GB in target/. Cache-free: cargo fmt --check, git diff --check. No bare cargo clean; use --workspace or -p, --dry-run first. ONE binary in <project>/bin/.')
 [void]$lines.Add('- Optimization needs before/after timings in .ai/TESTING_NOTES.md; bg needs PID+start + reaper.')
 if ($deepDebug) {
     # E-03: the standalone ::deep-debug codeword was detected in the prompt.

@@ -456,6 +456,7 @@ function Write-Block {
 
 # A Stop systemMessage reports an external blocker without another model turn.
 # Emit once per session, repository, SHA and classification. It is not CI proof.
+# This notice never emits `decision:block`.
 function Write-ExternalBlockerContext {
     param([string]$Classification, [string]$Reason, [string]$Sha7, [string]$RepoSlug, [string]$EventName)
     $noticeStamp = ([string](Get-Field $hookInput 'session_id')) + '|' +

@@ -224,11 +224,16 @@ function Get-CiRunSnapshot {
                     if($null-eq$stepEnd-or$stepEnd-gt$end){$proven=$false;continue}
                     if($stepEnd-lt$runEnd){$runEnd=$stepEnd}
                 }
-                if ($workflow.Branch -ceq $Branch -or [string]::IsNullOrWhiteSpace($Branch)) {
+                $equivalent = Get-Field $workflow 'branchEquivalent'
+                $branchMatched = $workflow.Branch -ceq $Branch -or [string]::IsNullOrWhiteSpace($Branch) -or
+                    ($equivalent -is [bool] -and $equivalent -and @(Get-Field $workflow 'equivalentTo') -ccontains $Branch)
+                if ($branchMatched) {
                     $scan = $workflow.Path -cmatch '^\.github/workflows/gitleaks\.ya?ml$'
-                    if ($scan -and $workflow.Event -ceq 'push' -and $job.name -ceq 'Gitleaks secret scan') { $pushScanProven = $true }
+                    if ($scan -and $workflow.Event -ceq 'push' -and $job.name -ceq 'Gitleaks secret scan' -and
+                        ($null -eq $private -or ($privateReady -and $workflow.Branch -ceq $Branch))) { $pushScanProven = $true }
                     if (-not $scan -and ([string]$workflow.Path+' '+[string](Get-Field $run 'name')+' '+[string]$job.name) -notmatch '(?i)gitleaks|codeql|semgrep|security scan|dependabot|dependency review') { $mainProven = $true }
-                    if ($privateReady -and $workflow.Path -ceq (Get-Field $private 'linuxWorkflow') -and $job.name -ceq (Get-Field $private 'linuxJob')) { $sengiProven = Test-CiSengiJob $private $job }
+                    if ($privateReady -and $workflow.Branch -ceq $Branch -and $workflow.Path -ceq (Get-Field $private 'linuxWorkflow') -and
+                        $job.name -ceq (Get-Field $private 'linuxJob')) { $sengiProven = Test-CiSengiJob $private $job }
                 }
             }
             if($runEnd-eq[DateTimeOffset]::MaxValue){$proven=$false;continue}

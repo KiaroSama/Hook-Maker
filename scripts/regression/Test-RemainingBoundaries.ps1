@@ -144,6 +144,8 @@ try {
             [IO.File]::WriteAllBytes($path,$bytes)
         }
     }
+    [void][IO.Directory]::CreateDirectory((Join-Path $tool 'hooks/Test-Run-Guard'))
+    [IO.File]::WriteAllText((Join-Path $tool 'hooks/Test-Run-Guard/_localconsent.ps1'), '# test fixture')
     $script:payload.Clear(); $caught = ''
     try { Add-CompanionRuntimeArtifacts -ToolRoot $tool -FriendlyName 'Test-Run-Guard' } catch { $caught=$_.Exception.Message }
     Check-Boundary 'I03 missing guarded runner is rejected, not silently omitted' { $caught -match 'Run-Tests-Guarded.ps1' -and $script:payload.Count -eq 0 } $true

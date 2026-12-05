@@ -73,7 +73,7 @@ function Get-LocalHeavyBuildSegment {
             $start = [Array]::IndexOf($argv, $option[0]) + 1
             if ($start -lt $argv.Count) {
                 $inner = Split-CommandTokens -Text (Remove-InlineDataBlocks -Text ($argv[$start..($argv.Count - 1)] -join ' '))
-                foreach ($part in @(Split-LocalCiSegments $inner)) {
+                foreach ($part in @(Split-CommandSegments -Tokens @(Expand-SemicolonTokens $inner))) {
                     if (Test-LocalCiContextChange $part) { $scoped = $false }
                     $hits = @(Get-LocalHeavyBuildSegment -Segment $part -HeadedApproved:$HeadedApproved -ExtraFragments $ExtraFragments -Depth ($Depth + 1))
                     foreach ($hit in $hits) { if ($null -ne $hit) { $hit.Scoped = $hit.Scoped -and $scoped; $hit } }
@@ -135,20 +135,19 @@ function Test-LocalCiContextChange {
         @($Tokens | Where-Object { $_ -match '^GIT_(?:DIR|WORK_TREE)=' }).Count -gt 0)
 }
 
-function Split-LocalCiSegments {
+function Expand-SemicolonTokens {
     param([string[]]$Tokens)
-    # The shared tokenizer separates newlines, but leaves an attached semicolon in the token.
-    $split = foreach ($token in $Tokens) {
+    # Leave segment arrays to the caller; another pipeline would flatten a lone segment.
+    foreach ($token in $Tokens) {
         if ($token.Length -gt 1 -and $token.EndsWith(';')) { $token.TrimEnd(';'); ';' } else { $token }
     }
-    return (Split-CommandSegments -Tokens @($split))
 }
 
 function Get-LocalHeavyBuildFinding {
     param([string[]]$Tokens, [string]$ProjectRoot, $HookInput, [switch]$HeadedApproved, [string[]]$ExtraFragments)
     $firstBuild = $null; $consent = $null
     $scoped = $true
-    foreach ($segment in @(Split-LocalCiSegments $Tokens)) {
+    foreach ($segment in @(Split-CommandSegments -Tokens @(Expand-SemicolonTokens $Tokens))) {
         if (Test-LocalCiContextChange $segment) { $scoped = $false }
         foreach ($hit in @(Get-LocalHeavyBuildSegment -Segment $segment -HeadedApproved:$HeadedApproved -ExtraFragments $ExtraFragments)) {
             if ($null -eq $hit) { continue }

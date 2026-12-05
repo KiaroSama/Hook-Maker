@@ -36,6 +36,7 @@ if ($a[0] -eq 'auth') { exit 0 }
 if ($a[0] -eq 'run') { '[]'; exit 0 }
 if ($a[0] -eq 'api') {
     $e = [string]$a[1]; $base = $env:GH_DOCS_BASE
+    if ($e -ceq 'repos/owner/repo') { '{"full_name":"owner/repo","visibility":"public","private":false}'; exit 0 }
     if ($e -match '/rules/branches/') { '[]'; exit 0 }
     if ($e -match '/branches/') { '{"name":"main","protected":false}'; exit 0 }
     if ($e -match '/attempts/1/jobs') { @{total_count=1;jobs=@(@{id=12;check_run_url='https://api.github.com/repos/owner/repo/check-runs/12';run_id=1;run_attempt=1;head_sha=$base;name='test';status='completed';conclusion='success';completed_at='2026-10-17T09:00:00Z';steps=@(@{number=1;name='Validate';status='completed';conclusion='success';completed_at='2026-10-17T08:59:00Z'})})}|ConvertTo-Json -Depth 8 -Compress;exit 0 }
