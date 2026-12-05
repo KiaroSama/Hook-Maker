@@ -97,7 +97,7 @@
 # whether a `failure` is external.
 #
 # Optional .env next to this script (copy .env.example):
-#   PENDING_COOLDOWN_MINUTES          minutes between "still running" reminders (default 3)
+#   Pending output is owned by a fixed repository/SHA wait receipt.
 #   FAILURE_COOLDOWN_MINUTES          minutes between reminders for the same failed SHA (default 30)
 #   EXTERNAL_BLOCKER_TTL_MINUTES      minutes an external-blocker exception stays valid (default 1440)
 #   EXTERNAL_BLOCKER_RECHECK_MINUTES  minutes between re-verifying an active exception's CI state (default 15)
@@ -105,7 +105,9 @@
 param(
     [switch]$ReportExternalBlocker,
     [string]$Classification,
-    [string]$Reason
+    [string]$Reason,
+    [switch]$WaitForCi,
+    [string]$ExpectedSha
 )
 
 Set-StrictMode -Version 2.0
@@ -190,7 +192,9 @@ function Get-PushedHeadInfo {
     }
     $sha = ([string](Invoke-QuietCommand -FilePath git -ArgumentList @('-C', $Cwd, 'rev-parse', 'HEAD'))).Trim()
     if ($LASTEXITCODE -ne 0 -or $sha -eq '') { return $null }
-    return [pscustomobject]@{ RepoSlug = $repository.Repository; Branch = $repository.Branch; Sha = $sha; TrackingRef = $repository.TrackingRef }
+    $remotePrefix = $repository.Remote + '/'
+    if (-not $repository.TrackingRef.StartsWith($remotePrefix,[StringComparison]::Ordinal)) { return $null }
+    return [pscustomobject]@{ RepoSlug = $repository.Repository; Branch = $repository.Branch; Sha = $sha; TrackingRef = $repository.TrackingRef; RemoteBranch = $repository.TrackingRef.Substring($remotePrefix.Length) }
 }
 
 # Queries the exact-SHA CI state and classifies it identically for the normal
@@ -286,11 +290,18 @@ function Test-CiBillingBlocked {
 
 . (Join-Path $PSScriptRoot '_cigitleaks.ps1')
 . (Join-Path $PSScriptRoot '_ciworkload.ps1')
+. (Join-Path $PSScriptRoot '_ciwait.ps1')
+. (Join-Path $PSScriptRoot '_ciretirement.ps1')
+
+if ($WaitForCi) {
+    if ($ReportExternalBlocker) { [Console]::Error.WriteLine('Choose wait or blocker report.'); exit 1 }
+    exit (Invoke-CiWaitCommand -ProjectRoot (Get-Location).Path -ExpectedSha $ExpectedSha)
+}
 
 # ---- explicit CLI action: record an evidenced, CI-verified external blocker ----
 if ($ReportExternalBlocker) {
     if ([string]::IsNullOrWhiteSpace($Classification) -or $script:AllowedExternalClassifications -notcontains $Classification) {
-        [Console]::Error.WriteLine('-ReportExternalBlocker: -Classification=' + ($script:AllowedExternalClassifications -join '|') + '; code/test failure ineligible.')
+        [Console]::Error.WriteLine('-Classification=' + ($script:AllowedExternalClassifications -join '|') + '; code/test failure ineligible.')
         exit 1
     }
     $reasonLine = ($Reason -replace '[\r\n]+', ' ').Trim()
@@ -299,13 +310,13 @@ if ($ReportExternalBlocker) {
     # categories - a one-word reason is never enough for either.
     $minReasonLength = if ($Classification -eq 'other-external') { 30 } else { 10 }
     if ($reasonLine.Length -lt $minReasonLength) {
-        [Console]::Error.WriteLine('-ReportExternalBlocker reason>=' + $minReasonLength + ' evidence chars' + $(if ($Classification -eq 'other-external') { ' (other-external needs stronger proof)' } else { '' }) + '.')
+        [Console]::Error.WriteLine('reason>=' + $minReasonLength + ' evidence chars' + $(if ($Classification -eq 'other-external') { ' (other-external needs stronger proof)' } else { '' }) + '.')
         exit 1
     }
     $cwd = (Get-Location).Path
     $info = Get-PushedHeadInfo -Cwd $cwd
     if ($null -eq $info) {
-        [Console]::Error.WriteLine('-ReportExternalBlocker: pushed HEAD UNKNOWN (' + $cwd + '); push first.')
+        [Console]::Error.WriteLine('pushed HEAD UNKNOWN (' + $cwd + '); push first.')
         exit 1
     }
     # Never record blind: the exact-SHA CI state must be queried and captured
@@ -313,17 +324,21 @@ if ($ReportExternalBlocker) {
     Initialize-GhBudget -Seconds 40
     $script:CiApiScopeKey=$cwd+'|'+$info.RepoSlug+'|'+$info.Sha
     Initialize-DocsEvidenceCache -ScopeKey $script:CiApiScopeKey
-    $snapshot = Get-CiRunSnapshot -RepoSlug $info.RepoSlug -Sha $info.Sha -ProjectRoot $cwd -Branch $info.Branch
+    $snapshot = Get-CiRunSnapshot -RepoSlug $info.RepoSlug -Sha $info.Sha -ProjectRoot $cwd -Branch $info.Branch -RemoteBranch $info.RemoteBranch
     if ($null -eq $snapshot) {
-        [Console]::Error.WriteLine('-ReportExternalBlocker: gh/auth/API UNKNOWN.')
+        [Console]::Error.WriteLine('gh/auth/API UNKNOWN.')
         exit 1
     }
     if ($snapshot.AllSuccess) {
-        [Console]::Error.WriteLine('-ReportExternalBlocker: exact SHA green, exception unnecessary.')
+        [Console]::Error.WriteLine('exact SHA green, exception unnecessary.')
         exit 1
     }
     if ($snapshot.FailedRuns.Count -gt 0) {
-        [Console]::Error.WriteLine('-ReportExternalBlocker: COMPLETED failure (' + ($snapshot.FailedRuns -join '; ') + ').')
+        [Console]::Error.WriteLine('COMPLETED failure (' + ($snapshot.FailedRuns -join '; ') + ').')
+        exit 1
+    }
+    if ($Classification -eq 'account-billing' -and $snapshot.BillingRuns.Count -eq 0) {
+        [Console]::Error.WriteLine('Exact-SHA GitHub billing evidence required.')
         exit 1
     }
     $stateDir = Join-Path $env:LOCALAPPDATA 'HookMaker\state'
@@ -359,6 +374,7 @@ $cwd = [string](Get-Field $hookInput 'cwd')
 if ([string]::IsNullOrWhiteSpace($cwd) -or -not (Test-Path -LiteralPath $cwd -PathType Container)) {
     exit 0
 }
+$cwd = Normalize-Path $cwd
 
 # ---- pushed HEAD on a resolvable GitHub repository? ----
 $info = Get-PushedHeadInfo -Cwd $cwd
@@ -371,10 +387,6 @@ if ($sha7.Length -gt 7) { $sha7 = $sha7.Substring(0, 7) }
 
 # ---- optional .env ----
 $config = Read-HookEnv (Join-Path $PSScriptRoot '.env')
-$pendingCooldown = 3
-if ($config.ContainsKey('PENDING_COOLDOWN_MINUTES')) {
-    $parsedSetting = 0; if ([int]::TryParse([string]$config['PENDING_COOLDOWN_MINUTES'], [ref]$parsedSetting) -and $parsedSetting -ge 0 -and $parsedSetting -le 10080) { $pendingCooldown = $parsedSetting }
-}
 $failureCooldown = 30
 if ($config.ContainsKey('FAILURE_COOLDOWN_MINUTES')) {
     $parsedSetting = 0; if ([int]::TryParse([string]$config['FAILURE_COOLDOWN_MINUTES'], [ref]$parsedSetting) -and $parsedSetting -ge 0 -and $parsedSetting -le 10080) { $failureCooldown = $parsedSetting }
@@ -408,13 +420,32 @@ $script:GhAuthProjectKey = Get-ShortHash ($cwd.ToLowerInvariant() + '|' + $repoS
 # 'not green', which fails closed in both directions.
 . (Join-Path $PSScriptRoot "_cistate.ps1")
 
+$waitPath = Get-CiWaitPath $stateDir $repoSlug $sha
+
 function Write-Block {
     param([string]$Outcome, [string]$Reason, [switch]$Watch)
-    Save-State -Outcome $Outcome
     if ($Watch) {
-        $Reason += ' Use a silent background watcher until ALL jobs finish (installed jq-1.8.2 + gh --jq; GitHub CI and local CI/test runs); no mid-wait updates or piecemeal fixes before all finish, then batch-fix all failures once.'
+        Save-State -Outcome 'pending'
+        $script:StopGateVerdict = 'block'
+        $canContinue = $eventName -eq 'Stop' -and (Get-HookClientId) -in @('claude','codex') -and (Get-HookFindingKind 'Ci-Status-Check' 'required-workflow') -eq 'block'
+        $claim = Update-CiWaitReceipt $waitPath $sha continue -NoContinuation:(-not $canContinue)
+        if ($claim.Ok -and $claim.Admitted) {
+            if ($claim.Receipt.outcome -cne 'pending') {
+                $null = Write-HookResult -EventName $eventName -Kind advisory -Message (Format-CiWaitReport $claim.Receipt.outcome $sha $repoSlug $null)
+            } elseif ($eventName -eq 'Stop' -and (Get-HookClientId) -in @('claude','codex')) {
+                # reason-only continuation; never emit a user-facing progress notice.
+                $command = 'pwsh -NoProfile -File "' + $PSCommandPath + '" -WaitForCi -ExpectedSha ' + $sha
+                $reasonOnly = 'From this repo, attach one silent background watcher: ' + $command + '. Wait silently (jq and gh --jq); no dispatch or partial fixes.'
+                [Console]::Out.WriteLine((@{ decision='block'; reason=$reasonOnly } | ConvertTo-Json -Compress))
+            }
+        }
+        exit 0
     }
+    Save-State -Outcome $Outcome
     $evidence = Get-Variable -Name snapshot -ValueOnly -ErrorAction SilentlyContinue
+    $terminalSnapshot = if ($null -ne $evidence) { $evidence } else { $null }
+    $terminalOutcome = if ($Outcome -eq 'failed') { 'failed' } else { 'unverified' }
+    Write-WaitTerminal $terminalOutcome $terminalSnapshot
     $evidenceKey = $script:sha + '|' + $Outcome
     if ($null -ne $evidence) { $evidenceKey += '|' + [string](Get-Field $evidence 'Fingerprint') }
     # Record the block so THIS hook's own re-entry is recognised; another
@@ -423,60 +454,12 @@ function Write-Block {
     exit $emit.ExitCode
 }
 
-# Emits a NON-BLOCKING completion-context notice while a valid external-blocker
-# exception authorizes completion. It never emits `decision:block` and can
-# never misrepresent CI as green - it states explicitly that CI is NOT verified
-# and completion is allowed only because of the recorded external blocker.
-#
-# The output is `systemMessage` on BOTH clients, from the shared Write-HookResult
-# Stop branch (checked against the Claude Code and Codex hook docs, 2026-09-29):
-# - Claude Code: `hookSpecificOutput.additionalContext` at Stop continues the
-#   conversation - it re-invokes the model (see ONCE PER SESSION below), so a
-#   non-blocking notice must not use it; `systemMessage` is shown to the user
-#   without starting another model turn.
-# - Codex: Stop does NOT document `hookSpecificOutput.additionalContext`; its
-#   supported common field is `systemMessage`, "surfaced as a warning in the UI
-#   or event stream" (user/event-visible, NOT documented as model-visible).
-#   Codex Stop `decision:block` would FORCE CONTINUATION (a new prompt), so it
-#   is never used here.
-# Client detection and the JSON wrapper both come from the shared
-# Write-HookResult adapter. Neither output can claim CI success; at Stop the
-# message text and its `systemMessage` wrapper are the same for every client.
-#
-# ONCE PER SESSION PER BLOCKER. On Claude Code a Stop hook's additionalContext
-# is not a passive note: the client re-invokes the model with it (observed
-# in Claude Code 2.1.260 on 2026-09-07 - a hook_additional_context transcript
-# entry followed by a fresh assistant turn seconds later, with no user input
-# between them). A Stop advisory is bounded like a block: the same (repo, sha,
-# classification) is delivered once per session; a new session, a new pushed
-# commit or a changed blocker is told again.
+# A Stop systemMessage reports an external blocker without another model turn.
+# Emit once per session, repository, SHA and classification. It is not CI proof.
 function Write-ExternalBlockerContext {
     param([string]$Classification, [string]$Reason, [string]$Sha7, [string]$RepoSlug, [string]$EventName)
-    # Router standing order (V94, global-github-bot-remediation-rules.md): a
-    # billing-blocked push requires a local tool run AND "CI did not run; local
-    # run passed|failed" in the closing reply; missing either blocks once.
-    if ($Classification -eq 'account-billing' -and $EventName -eq 'Stop') {
-        $closingText = $null
-        if (Get-Command Get-ClosingAssistantText -ErrorAction SilentlyContinue) {
-            $ev = Get-ClosingAssistantText -HookInput $hookInput
-            if ($null -ne $ev -and $ev.Known) { $closingText = [string]$ev.Text }
-        }
-        if ($null -ne $closingText) {
-            $localRan = $true
-            if ($script:EvidenceLibReady) {
-                $te = Get-TranscriptToolEvidence -Path ([string](Get-Field $hookInput 'transcript_path')) -MaxBytes 20000000
-                if ($te.Ok -and -not $te.Partial) {
-                    $localRan = (@($te.Events | Where-Object { $_.Kind -eq 'shell' -and [string]$_.Value -notmatch '^\s*(?:cd\s+[^;&|]+[;&|]+\s*)*(?:git|gh)\b' }).Count -gt 0)
-                }
-            }
-            if (-not $localRan -or $closingText -notmatch '(?i)CI did not run;[ \t]*local run (passed|failed)') {
-                $emit = Write-StopBlockResult -HookInput $hookInput -HookName 'Ci-Status-Check' -EventName $EventName -FindingFingerprint (Get-ShortHash ('billing-local|' + $RepoSlug + '|' + $Sha7)) -Condition 'required-workflow' -Reason ('CI did not run on ' + $Sha7 + ' (GitHub billing/spending limit). Run the same tool locally, then report "CI did not run; local run passed" or "... failed".')
-                exit $emit.ExitCode
-            }
-        }
-    }
     $noticeStamp = ([string](Get-Field $hookInput 'session_id')) + '|' +
-        (Get-ShortHash ($RepoSlug.ToLowerInvariant() + '|' + $Sha7 + '|' + $Classification))
+        (Get-ShortHash ($RepoSlug.ToLowerInvariant() + '|' + $sha + '|' + $Classification))
     $noticePath = Join-Path $stateDir ('CiStatusCheck-Notice-' + (Get-ShortHash ($cwd.ToLowerInvariant() + '|' + $RepoSlug.ToLowerInvariant())) + '.txt')
     $alreadyTold = $false
     try {
@@ -493,9 +476,20 @@ function Write-ExternalBlockerContext {
     catch { }
     $message = 'CI UNVERIFIED; recorded external blocker for ' +
         $RepoSlug + '@' + $Sha7 + ' [' + $Classification + ']: ' + $Reason +
-        '. Report blocker, never green.' + "`n" +
-    'CI unavailable: final-tree guarded pass, UTC evidence .ai/TESTING_NOTES.md; recheck per task.'
+        '. Report blocker, never green. ' + (Get-CiCloudRecovery -RepoSlug $RepoSlug)
     $null = Write-HookResult -EventName $EventName -Kind 'advisory' -Message $message
+    exit 0
+}
+
+# An attached local waiter owns polling. Stop need not compete for GitHub reads.
+$activeWait = Update-CiWaitReceipt $waitPath $sha observe
+if (-not $activeWait.Ok -or ($null -ne $activeWait.Receipt -and $activeWait.Receipt.outcome -ceq 'pending' -and $activeWait.Receipt.ownerPid -gt 0)) {
+    $script:StopGateVerdict = 'block'
+    exit 0
+}
+if ($activeWait.Admitted) {
+    $script:StopGateVerdict = 'block'
+    $null = Write-HookResult -EventName $eventName -Kind advisory -Message (Format-CiWaitReport $activeWait.Receipt.outcome $sha $repoSlug $null)
     exit 0
 }
 
@@ -533,7 +527,7 @@ if (Test-Path -LiteralPath $externalStatePath -PathType Leaf) {
             # applies; surface the non-blocking "CI not green" notice.
             Write-ExternalBlockerContext -Classification $extClassification -Reason $extReason -Sha7 $sha7 -RepoSlug $repoSlug -EventName $eventName
         }
-        $recheck = Get-CiRunSnapshot -RepoSlug $repoSlug -Sha $sha -ProjectRoot $cwd -Branch $branch
+        $recheck = Get-CiRunSnapshot -RepoSlug $repoSlug -Sha $sha -ProjectRoot $cwd -Branch $branch -RemoteBranch $info.RemoteBranch
         if ($null -eq $recheck) {
             # Cannot verify right now - keep tolerating the existing, already
             # evidenced exception (never invent a new one, never claim verified).
@@ -544,23 +538,17 @@ if (Test-Path -LiteralPath $externalStatePath -PathType Leaf) {
             # CI recovered - retire the exception and verify normally (green,
             # not "excused"); no external wording.
             Remove-Item -LiteralPath $externalStatePath -Force -ErrorAction SilentlyContinue
-            $snapshot = $recheck
-            Save-State -Outcome 'verified' -Evidence 'ci-green'    # a re-queried all-success snapshot
-            # Preserve the execution/report distinction after recovery, not a fabricated all-test claim.
-            Write-CiVisibilityReminder $hookInput $sha $stateDir $eventName
-            exit 0
+            $prefetchedSnapshot = $recheck
         }
-        if ($recheck.Fingerprint -eq $extFingerprint) {
-            # The exact same external condition persists - refresh the recheck
-            # timestamp, keep allowing completion, and surface the notice.
+        elseif ($recheck.Fingerprint -eq $extFingerprint) {
+            # The exact same external condition persists; refresh the recheck time.
             try { [System.IO.File]::WriteAllLines($externalStatePath, @($sha, $repoSlug, $extClassification, $extReason, $extRecordedRaw, $extFingerprint, [DateTime]::UtcNow.ToString('o'))) } catch { }
             Write-ExternalBlockerContext -Classification $extClassification -Reason $extReason -Sha7 $sha7 -RepoSlug $repoSlug -EventName $eventName
         }
-        # CI now shows a DIFFERENT state (possibly a genuine new failure) -
-        # invalidate the stale exception and fall through to normal
-        # evaluation using the snapshot just fetched (no duplicate query).
-        Remove-Item -LiteralPath $externalStatePath -Force -ErrorAction SilentlyContinue
-        $prefetchedSnapshot = $recheck
+        else {
+            Remove-Item -LiteralPath $externalStatePath -Force -ErrorAction SilentlyContinue
+            $prefetchedSnapshot = $recheck
+        }
     }
     else {
         # Stale, expired, or bound to a different commit/repository - drop it
@@ -576,8 +564,8 @@ Invoke-CiStateGate
 # exception's freshly-fetched snapshot when available, never query gh twice) ----
 $snapshot = $prefetchedSnapshot
 if ($null -eq $snapshot) {
-    if ($null -eq (Get-Command gh -ErrorAction SilentlyContinue)) { exit 0 }    # silent degradation: never claim verified
-    $snapshot = Get-CiRunSnapshot -RepoSlug $repoSlug -Sha $sha -ProjectRoot $cwd -Branch $branch
+    $snapshot = Get-CiRunSnapshot -RepoSlug $repoSlug -Sha $sha -ProjectRoot $cwd -Branch $branch -RemoteBranch $info.RemoteBranch
+    if ($null -eq $snapshot) { Write-WaitTerminal unverified $null }
     if ($null -eq $snapshot -and $script:GhBudgetExhausted) {
         $emit = Write-HookResult -EventName $eventName -Kind 'advisory' -Message ('UNVERIFIED ' + $sha7 + ' (' + $repoSlug + '); API budget ' + $ghBudgetSeconds + 's exhausted, NOT green. Check: gh run list --commit ' + $sha)
         exit $emit.ExitCode
@@ -587,6 +575,14 @@ if ($null -eq $snapshot) {
         exit 0 # R035: unavailable API state is silent, never green.
     }
 }
+
+if (Get-Field $snapshot 'ApprovalRuns') {
+    Save-State -Outcome 'unproven'
+    Write-WaitTerminal approval-required $snapshot
+    $null = Write-HookResult -EventName $eventName -Kind advisory -Message (Format-CiWaitReport approval-required $sha $repoSlug $snapshot)
+    exit 0
+}
+if ($snapshot.PendingRuns.Count -gt 0) { Write-Block -Outcome 'pending' -Watch }
 
 $gitleaksDefects = @(Get-GitleaksWorkflowSkipDefects -ProjectRoot $cwd)
 if ($gitleaksDefects.Count -gt 0) { Write-Block -Outcome 'failed' -Reason ('Gitleaks workflow defect: ' + ($gitleaksDefects -join '; ')) }
@@ -605,7 +601,7 @@ if ($snapshot.Runs.Count -eq 0 -and $snapshot.FailedRuns.Count -eq 0 -and $snaps
     $script:DocsCarryoverReason = ''
     if (Get-Command -Name 'Invoke-DocsOnlyCarryover' -ErrorAction SilentlyContinue) { Invoke-DocsOnlyCarryover -ProjectRoot $cwd -Sha $sha -Branch $branch -RepoSlug $repoSlug -StatePath $statePath -EventName $eventName -RequireLatestStatus }
     if ($script:DocsCarryoverReason -ne '') {
-        Write-Block -Outcome 'pending' -Reason ('docs carryover UNVERIFIED ' + $sha7 + ' (' + $repoSlug + '): ' + $script:DocsCarryoverReason + '. No final-SHA run; wait!=proof; no duplicate CI.')
+        Write-Block -Outcome 'pending' -Reason ('docs carryover UNVERIFIED ' + $sha7 + ' (' + $repoSlug + '): ' + $script:DocsCarryoverReason + '. No final-SHA proof; no duplicate CI.')
     }
     # Scan-only workflows cannot supply ordinary project validation or prove CI.
     $manualState = Get-ManualWorkflowState -ProjectRoot $cwd
@@ -632,17 +628,12 @@ if ($snapshot.Runs.Count -eq 0 -and $snapshot.FailedRuns.Count -eq 0 -and $snaps
     }
     $missingExpectation=Get-CiWorkloadExpectation -ProjectRoot $cwd -RepoSlug $repoSlug -Sha $sha -Branch $branch
     if($null-eq$missingExpectation-and$script:CiWorkloadReason-ne''){Write-Block -Outcome 'unproven' -Reason ('no runs are registered yet; '+$script:CiWorkloadReason)}
-    Write-Block -Outcome 'pending' -Watch -Reason ('workflows; no runs are registered yet: ' + $sha7 + ' (' + $repoSlug + '). Check: gh run list --commit ' + $sha)
+    Write-Block -Outcome 'pending' -Watch
 }
 
 $reviewReason = [string](Get-Field $snapshot 'WorkloadReason')
 if ($reviewReason -ne '' -and $snapshot.FailedRuns.Count -eq 0 -and $snapshot.InfraRuns.Count -eq 0 -and $snapshot.BillingRuns.Count -eq 0) {
-    Write-Block -Outcome 'unproven' -Watch:($snapshot.PendingRuns.Count -gt 0) -Reason ('' + $reviewReason)
-}
-if ($snapshot.PendingRuns.Count -gt 0) {
-    # E-09 wording: a non-completed status covers queued AND in_progress (and any
-    # other pre-terminal state) - none of them is ever green.
-    Write-Block -Outcome 'pending' -Watch -Reason ('' + $sha7 + '/' + $branch + ' (' + $repoSlug + '): ' + $snapshot.PendingRuns.Count + ' queued/in-progress: ' + ($snapshot.PendingRuns -join '; ') + '. Advisory; await SHA (gh run list --commit ' + $sha + ').')
+    Write-Block -Outcome 'unproven' -Reason $reviewReason
 }
 
 # ---- account billing / payment block: proven external, auto-recorded ----
@@ -655,13 +646,15 @@ if ($snapshot.PendingRuns.Count -gt 0) {
 # appears), then surface the non-blocking "CI NOT VERIFIED GREEN" notice. Never
 # claims CI passed; no commit can clear a billing block.
 if ($snapshot.BillingRuns.Count -gt 0 -and $snapshot.FailedRuns.Count -eq 0 -and $snapshot.InfraRuns.Count -eq 0) {
-    $billingReason = 'GitHub billing/spend block: no job; fix settings/rerun.'
+    $billingReason = 'GitHub spend block: no jobs; fix settings/rerun.'
     try {
         New-Item -ItemType Directory -Path $stateDir -Force | Out-Null
         $nowIso = [DateTime]::UtcNow.ToString('o')
         [System.IO.File]::WriteAllLines($externalStatePath, @($sha, $repoSlug, 'account-billing', $billingReason, $nowIso, $snapshot.Fingerprint, $nowIso))
     }
     catch { }    # local-only convenience; the notice below still fires either way
+    Save-State -Outcome 'unproven'
+    Write-WaitTerminal billing $snapshot
     Write-ExternalBlockerContext -Classification 'account-billing' -Reason $billingReason -Sha7 $sha7 -RepoSlug $repoSlug -EventName $eventName
 }
 
@@ -682,11 +675,17 @@ if ($snapshot.FailedRuns.Count -gt 0 -or $snapshot.InfraRuns.Count -gt 0) {
 }
 
 if (-not $snapshot.AllSuccess) {
-    Write-Block -Outcome 'unproven' -Reason ('' + $sha7 + ' workload/jobs/steps/source UNPROVEN; no seed/duplicate CI.')
+    Write-Block -Outcome 'unproven' -Reason ('' + $sha7 + ' workload/jobs/steps/source UNPROVEN; no seeded/duplicate CI.')
 }
 # Every required workload was positively verified for this exact source.
+Write-WaitTerminal success $snapshot
 Save-State -Outcome 'verified' -Evidence 'ci-green'    # every run for this exact commit succeeded
-# Restoring the entrypoint must retain its existing bounded report/UI evidence reminder.
+if (Get-Field $snapshot 'PrivateDualProof') {
+    $message = (Get-CiVisibilityReminder $sha) + (Get-CiRunnerRetirementAdvice -ProjectRoot $cwd -RepoSlug $repoSlug -Sha $sha -Branch $info.RemoteBranch -Snapshot $snapshot)
+    $null = Write-HookResult -EventName $eventName -Kind advisory -Message $message
+    exit 0
+}
+# Keep the separate report/UI evidence reminder.
 Write-CiVisibilityReminder $hookInput $sha $stateDir $eventName
 if (Get-Command -Name 'Invoke-RunnerLeftRunningGate' -ErrorAction SilentlyContinue) { Invoke-RunnerLeftRunningGate -ProjectRoot $cwd -Sha $sha -StateDir $stateDir -HookInput $hookInput -EventName $eventName }; exit 0
 }

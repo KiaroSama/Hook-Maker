@@ -135,6 +135,7 @@ if ($null -eq (Get-Command -Name 'Remove-InlineDataBlocks' -ErrorAction Silently
 }
 . (Join-Path $PSScriptRoot '_commandanalysis.ps1')
 . (Join-Path $PSScriptRoot '_localbuildguard.ps1')
+. (Join-Path $PSScriptRoot '_localconsent.ps1')
 # Silent Execution (global-test-rules.md): would this INVOCATION open a window,
 # whatever the runner does inside it? Optional, like every sibling module, so a
 # runtime copied before it existed keeps the older behaviour rather than failing
@@ -301,7 +302,6 @@ $maxWorkers = Get-IntSetting $config 'TEST_GUARD_MAX_WORKERS' 0 0 1024
 # treated as a blind wait (0 disables the check). Short backoffs stay below it.
 $maxBlindSleepSeconds = Get-IntSetting $config 'TEST_GUARD_MAX_BLIND_SLEEP_SECONDS' 30 0 86400
 $advisoryOnly = Get-BoolSetting $config 'TEST_GUARD_ADVISORY_ONLY' $false
-$localApproved = Get-BoolSetting $config 'ALLOW_LOCAL_HEAVY_BUILD' $false
 $headedApproved = Get-BoolSetting $config 'ALLOW_AGENT_DESKTOP_HEADED' $false
 $extraFragments = @(Get-ListSetting $config 'TEST_GUARD_EXTRA_TEST_COMMANDS')
 $neverGuard = @(Get-ListSetting $config 'TEST_GUARD_NEVER_GUARD')
@@ -340,7 +340,7 @@ $verdict = Get-CommandVerdict -Tokens $tokens -ExtraFragments $extraFragments -N
 # ---- PreToolUse: the gate --------------------------------------------------
 
 if ($eventName -eq 'PreToolUse') {
-    $localBuild = Get-LocalHeavyBuildFinding -Tokens $tokens -ProjectRoot $projectRoot -Approved:$localApproved -HeadedApproved:$headedApproved
+    $localBuild = Get-LocalHeavyBuildFinding -Tokens $tokens -ProjectRoot $projectRoot -HookInput $hookInput -HeadedApproved:$headedApproved -ExtraFragments $extraFragments
     if ($null -ne $localBuild -and -not $localBuild.AllowBypass) {
         Write-Deny -Message ($localBuild.Reason + $configNote) -Condition $localBuild.Kind
     }
@@ -352,14 +352,12 @@ if ($eventName -eq 'PreToolUse') {
     $blindWait = Get-BlindWaitFinding -Tokens $tokens -MaxBlindSleepSeconds $maxBlindSleepSeconds
     if ($null -ne $blindWait) {
         $blindMsg = '' + $blindWait.Reason + '. ' + $blindWait.SafePattern + $configNote
-        if (@($tokens | Where-Object { (Get-ProgramName $_) -eq 'gh' }).Count -gt 0) { $blindMsg += ' For CI: silent background wait with installed jq (G:\Program Files\jq\jq.exe, jq-1.8.2) + gh --jq.' }
+        if (@($tokens | Where-Object { (Get-ProgramName $_) -eq 'gh' }).Count -gt 0) { $blindMsg += ' For hosted CI: attach one silent -WaitForCi watcher (jq-1.8.2 + gh --jq).' }
         if ($advisoryOnly) { Write-Advisory -EventName 'PreToolUse' -Message ('ADVISORY ONLY (TEST_GUARD_ADVISORY_ONLY=1) - ' + $blindMsg) }
         Write-Deny -Message $blindMsg
     }
     if ($null -ne $localBuild) {
-        $buildMsg = 'LOCAL HEAVY BUILD: ' + $localBuild.CommandSummary + '. ' + $localBuild.Reason + $configNote
-        if ($advisoryOnly) { Write-Advisory -EventName 'PreToolUse' -Message ('ADVISORY ONLY (TEST_GUARD_ADVISORY_ONLY=1) - ' + $buildMsg) }
-        Write-Deny -Message $buildMsg -Condition 'required-workflow'
+        Write-Deny -Message ('LOCAL CI POLICY: ' + $localBuild.CommandSummary + '. ' + $localBuild.Reason + $configNote) -Condition 'local-ci-consent'
     }
     $runnerStop = if (Get-Command -Name 'Get-RunnerStopFinding' -ErrorAction SilentlyContinue) { Get-RunnerStopFinding -Tokens $tokens -ProjectRoot $projectRoot } else { $null }
     if ($null -ne $runnerStop) { if ($runnerStop.Deny -and -not $advisoryOnly) { Write-Deny -Message ($runnerStop.Message + $configNote) -Condition 'data-loss' }; Write-Advisory -EventName 'PreToolUse' -Message ($runnerStop.Message + $configNote) }
@@ -466,7 +464,7 @@ if ($eventName -eq 'PreToolUse') {
     # E-04: one concise line naming the deep-debug/test-policy requirements the
     # replacement already enforces, so the model can verify instead of re-derive.
     # Guidance only - the command guard above is unchanged.
-    $ddNote = ' CI first: exact pushed-SHA result; local light/blocked fallback only.' +
+    $ddNote = ' CI first: exact pushed-SHA result; cache-free checks only unless the user approves this local task.' +
     ' Bounds: wall+idle, shared workers, tree cleanup, no blind sleeps, native timeout.' +
     ' Final CI after edits; global-test-rules.md FULL, no detached owner.'
 

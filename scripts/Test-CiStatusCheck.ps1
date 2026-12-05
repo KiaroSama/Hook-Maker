@@ -232,27 +232,29 @@ try {
     Check 'V102 failed CI advisory requires waiting for all jobs and fixing all failures in one batch' (
         $r.Out -match 'Wait until ALL jobs finish' -and $r.Out -match 'collect every failure' -and $r.Out -match 'fix all in one batch') ([string]$r.Out)
 
-    # pending -> block
-    $ci2 = New-GitRepo 'ci2'
-    $sha2 = Get-HeadSha $ci2
-    Set-Mock -RunJson '[{"databaseId":21,"name":"CI","workflowName":"CI","status":"in_progress","conclusion":null}]' -ExpectedSha $sha2
-    $r = Fire -HookPath $CiHook -Cwd $ci2 -EventName 'Stop'
-    Check 'pending checks -> advisory with wait guidance' ($r.Out -match '"systemMessage"' -and $r.Out -match 'queued/in-progress' -and $r.Out -match 'gh run list --commit')
-    Check 'pending CI keeps a watcher on all jobs for GitHub and local waits' (
-        $r.Out -match 'silent background watcher until ALL jobs finish' -and $r.Out -match 'no mid-wait updates' -and
-        $r.Out -match 'GitHub CI and local CI/test runs' -and $r.Out -match 'piecemeal fixes before all finish' -and $r.Out -match 'batch-fix all failures once') $r.Out
-    $r = Fire -HookPath $CiHook -Cwd $ci2 -EventName 'Stop'
-    Check 'unchanged pending evidence does not recursively reblock the same session' ($r.Out -eq '' -and $r.Exit -eq 0) ('exit=' + $r.Exit + ' stdout=' + $r.Out + ' stderr=' + $r.Err)
-    $r = Fire -HookPath $CiHook -Cwd $ci2 -EventName 'Stop' -Extra @{ session_id = 'pending-fresh-session' }
-    Check 'fresh session still blocks genuinely running checks during pending cooldown' ($r.Out -match '"systemMessage"' -and $r.Out -match 'queued/in-progress') $r.Out
-
-    # An invalid review record leaves real running jobs visible but unproven.
-    $unprovenHook = New-ConfiguredCiHookCopy @{}
-    [IO.File]::WriteAllText((Join-Path (Split-Path -Parent $unprovenHook) '_ci-policy.json'), '{}', [Text.Encoding]::UTF8)
-    $r = Fire -HookPath $unprovenHook -Cwd $ci2 -EventName 'Stop' -Extra @{ session_id = 'pending-unproven-review' }
-    Check 'pending jobs still need a silent watcher when the workload is unproven' (
-        $r.Exit -eq 0 -and $r.Out -match 'Workload UNPROVEN' -and $r.Out -match 'silent background watcher until ALL jobs finish' -and
-        $r.Out -match 'GitHub CI and local CI/test runs' -and $r.Out -notmatch '"decision"') $r.Out
+    . (Join-Path $PSScriptRoot '_testciwait.ps1')
+    Invoke-CiWaitRegression -HooksRoot $HooksRoot -Work $Work
+    . (Join-Path $PSScriptRoot '_testciretirement.ps1')
+    Invoke-CiRetirementRegression -HooksRoot $HooksRoot
+    Invoke-CiWaitEntryRegression
+    foreach ($client in @('claude','codex')) {
+        $ci2 = New-GitRepo ('wait-' + $client)
+        $sha2 = Get-HeadSha $ci2
+        Set-Mock -RunJson '[{"databaseId":21,"name":"CI","workflowName":"CI","status":"in_progress","conclusion":null}]' -ExpectedSha $sha2
+        $r = Fire -HookPath $CiHook -Cwd $ci2 -EventName Stop -Client $client
+        Check ($client + ': first pending Stop only requests silent continuation') ($r.Exit -eq 0 -and $r.Err -eq '' -and $r.Out -match '"decision":"block"' -and $r.Out -match '\-WaitForCi' -and $r.Out -notmatch 'systemMessage|additionalContext|progress update') $r.Out
+        $waitKey = & { . (Join-Path $HooksRoot '_hooklib.ps1'); Get-ShortHash ('testowner/testrepo-wait-' + $client + '|' + $sha2) }
+        $waitFile = Join-Path (Join-Path $env:LOCALAPPDATA 'HookMaker/state') ('CiStatusCheck-Wait-' + $waitKey + '.json')
+        Check ($client + ': fixed pending receipt exists') ([IO.File]::Exists($waitFile) -and [IO.File]::ReadAllText($waitFile) -match '"outcome":"pending"') $r.Out
+        Set-Mock -RunJson '[{"databaseId":21,"name":"CI","workflowName":"CI","status":"in_progress","conclusion":null},{"databaseId":22,"name":"CI","workflowName":"CI","status":"completed","conclusion":"failure"}]' -ExpectedSha $sha2
+        $r = Fire -HookPath $CiHook -Cwd $ci2 -EventName Stop -Client $client -Extra @{ session_id = 'competing-session' }
+        Check ($client + ': partial failure emits no hook progress') ($r.Exit -eq 0 -and $r.Out -eq '' -and $r.Err -eq '') $r.Out
+        Set-Mock -RunJson '[{"databaseId":21,"name":"CI","workflowName":"CI","status":"completed","conclusion":"failure"},{"databaseId":22,"name":"CI","workflowName":"CI","status":"completed","conclusion":"failure"}]' -ExpectedSha $sha2
+        $r = Fire -HookPath $CiHook -Cwd $ci2 -EventName Stop -Client $client
+        Check ($client + ': one aggregate failure report is visible') ($r.Out -match 'systemMessage' -and $r.Out -match 'run 21' -and $r.Out -match 'run 22') $r.Out
+        $r = Fire -HookPath $CiHook -Cwd $ci2 -EventName Stop -Client $client -Extra @{ session_id = 'competing-session' }
+        Check ($client + ': terminal wake does not re-report') ($r.Exit -eq 0 -and $r.Out -eq '' -and $r.Err -eq '') $r.Out
+    }
 
     # failure -> block with fix guidance; repeated -> cooldown silence
     $ci3 = New-GitRepo 'ci3'
@@ -289,8 +291,8 @@ try {
     $shaQ = Get-HeadSha $ciQ
     Set-Mock -RunJson '[{"databaseId":61,"name":"CI","workflowName":"CI","status":"queued","conclusion":null}]' -ExpectedSha $shaQ
     $r = Fire -HookPath $CiHook -Cwd $ciQ -EventName 'Stop'
-    Check 'E-09: a queued run blocks and is named queued-or-in-progress' (
-        $r.Out -match '"systemMessage"' -and $r.Out -match 'queued/in-progress') $r.Out
+    Check 'E-09: a queued run requests reason-only continuation' (
+        $r.Out -match '"decision":"block"' -and $r.Out -match '\-WaitForCi' -and $r.Out -notmatch 'systemMessage') $r.Out
     # EVERY completed run skipped -> nothing verified the commit -> never green.
     $ciSkip = New-GitRepo 'ci-allskip'
     $shaSkip = Get-HeadSha $ciSkip
@@ -535,7 +537,7 @@ try {
     Set-Content (Join-Path $ci5 '.github\workflows\ci.yml') 'name: CI'
     Set-Mock -ExpectedSha (Get-HeadSha $ci5)
     $r = Fire -HookPath $CiHook -Cwd $ci5 -EventName 'Stop'
-    Check 'workflows exist, no runs yet -> block (wait)' ($r.Out -match 'no runs are registered yet')
+    Check 'workflows exist, no runs yet -> reason-only wait' ($r.Out -match '"decision":"block"' -and $r.Out -match '\-WaitForCi' -and $r.Out -notmatch 'systemMessage')
     $ci6 = New-GitRepo 'ci6'
     & git -C $ci6 rm -q .github/workflows/ci.yml
     & git -C $ci6 commit -qm 'no workflow fixture'

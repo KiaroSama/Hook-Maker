@@ -343,6 +343,23 @@ function Fire {
     if ($Prompt -ne '') { $obj['prompt'] = $Prompt }
     if ($Command -ne '') { $obj['tool_name']='Bash'; $obj['tool_input']=@{command=$Command} }
     if ($HookPath -eq '') { $HookPath = $Copy.Script }
+    $client = if ($Codex) { 'codex' } else { 'claude' }
+    if ($EventName -eq 'PreToolUse' -and [IO.Path]::GetFileName($HookPath) -eq 'Test-Run-Guard.ps1') {
+        $fixturePrompt = '::allow-local-ci "' + $Cwd + '" test'
+        if ($Codex) { $obj.turn_id = 'fixture-' + [guid]::NewGuid().ToString('N') }
+        & {
+            . (Join-Path $HooksRoot '_hooklib.ps1')
+            $savedLocal = $env:LOCALAPPDATA; $savedClient = $env:HOOKMAKER_CLIENT
+            try {
+                $env:LOCALAPPDATA = $Copy.LocalAppData; $env:HOOKMAKER_CLIENT = $client
+                Register-UserTaskBoundary ([pscustomobject]@{ hook_event_name='UserPromptSubmit'; cwd=$Cwd; session_id=$SessionId; prompt=$fixturePrompt; turn_id=$obj['turn_id'] })
+            }
+            finally { $env:LOCALAPPDATA=$savedLocal; $env:HOOKMAKER_CLIENT=$savedClient }
+        }
+        $record = if ($Codex) { @{type='event_msg';payload=@{type='user_message';message=$fixturePrompt}} } else { @{type='user';sessionId=$SessionId;cwd=$Cwd;message=@{role='user';content=$fixturePrompt}} }
+        $obj.transcript_path = Join-Path $Work ('consent-' + [guid]::NewGuid().ToString('N') + '.jsonl')
+        Write-Utf8 $obj.transcript_path (($record | ConvertTo-Json -Depth 6 -Compress) + "`n")
+    }
     # The client signal is CLAUDE_PROJECT_DIR in the child ENVIRONMENT (set
     # below), never a field in the event input - `hookSpecificOutput` is an
     # OUTPUT field and appears in no event payload.

@@ -70,6 +70,7 @@ The preview lists current, stale, pending-migration, unreachable and skipped reg
 ## Troubleshooting and reference
 
 - [Hook reference](docs/HOOKS.md): events, configuration and how each hook reports findings.
+- [Cloud CI and silent waits](docs/HOOKS.md#ci-status-check) and [local run consent](docs/HOOKS.md#test-run-guard): how the two clients handle the current commit and local exceptions.
 - [Test and update recovery](docs/TEST-HOOK-RECOVERY.md): blocked or interrupted operations. A historical recovery record does not validate a new run.
 - [CI input evidence](docs/ci-input-evidence.md): read-only inspection of which documents a workflow might consume.
 - [Storage transactions](docs/STORAGE-TRANSACTIONS.md) and [task continuation](docs/TASK-CONTINUATION-CONTRACT.md): what Hook Maker preserves across failures and restarts.

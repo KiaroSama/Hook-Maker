@@ -47,6 +47,7 @@ function Invoke-CiReviewedRootsRegression {
     function Test-CiBillingBlocked {return $false}
     function Read-CiWorkloadApi {
         param($Endpoint)
+        if ($Endpoint -ceq 'repos/owner/repo') { return [pscustomobject]@{full_name='owner/repo'; visibility='public'; private=$false} }
         if($Endpoint-match'/actions/runs\?'){return $script:RootsData.runs}
         if($Endpoint-match'/actions/runs/([0-9]+)/attempts/1/jobs'){return $script:RootsData.jobs.PSObject.Properties[$Matches[1]].Value}
         if($Endpoint-match'/check-runs'){return $script:RootsData.checks}

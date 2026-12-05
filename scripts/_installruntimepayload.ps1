@@ -47,7 +47,10 @@ function Add-CompanionRuntimeArtifacts {
         [Parameter(Mandatory = $true)][string]$FriendlyName
     )
     if ($FriendlyName -ceq 'Ci-Status-Check') {
-        Assert-RuntimeSourcesAvailable -ToolRoot $ToolRoot -RelativePaths @('hooks/Ci-Status-Check/_cipagination.ps1','hooks/Ci-Status-Check/_civisibility.ps1','hooks/Ci-Status-Check/_ciauxiliary.ps1','hooks/Ci-Status-Check/_cigitleaks.ps1')
+        Assert-RuntimeSourcesAvailable -ToolRoot $ToolRoot -RelativePaths @('hooks/Ci-Status-Check/_cipagination.ps1','hooks/Ci-Status-Check/_civisibility.ps1','hooks/Ci-Status-Check/_ciauxiliary.ps1','hooks/Ci-Status-Check/_cigitleaks.ps1','hooks/Ci-Status-Check/_ciprivate.ps1','hooks/Ci-Status-Check/_ciwait.ps1','hooks/Ci-Status-Check/_ciretirement.ps1')
+    }
+    if ($FriendlyName -ceq 'Test-Run-Guard') {
+        Assert-RuntimeSourcesAvailable -ToolRoot $ToolRoot -RelativePaths @('hooks/Test-Run-Guard/_localconsent.ps1')
     }
     if ($FriendlyName -ceq 'Cloudflare-Deploy') {
         Assert-RuntimeSourcesAvailable -ToolRoot $ToolRoot -RelativePaths @('hooks/Cloudflare-Deploy/_acknowledgment.ps1')

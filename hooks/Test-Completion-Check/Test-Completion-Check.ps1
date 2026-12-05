@@ -504,7 +504,7 @@ if ($activePid -gt 0) {
     Save-CompletionState
     Write-Finding -Blocking $true -Lines @(
         'STILL ACTIVE owner ' + $activePid + '; UNKNOWN.',
-        'Wait until ALL checks finish (silent background watcher; jq/gh --jq); no mid-run edits/piecemeal fixes, then batch-fix all failures once; no pre-exit result.')
+        'Wait until ALL checks finish. Keep an authorized local run owned and wait silently; no mid-run edits/piecemeal fixes, then batch-fix all failures once. Hosted CI uses a separate jq/gh --jq waiter. No pre-exit result.')
 }
 
 # ---- 1b. a guarded run DIED without recording how it ended (OWNERLESS) -----

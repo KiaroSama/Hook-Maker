@@ -133,7 +133,13 @@ function ConvertFrom-CiReviewedPolicy {
             }
             if($requiredCount-eq0){return $null}
         }
+        $private = Get-Field $policy 'privateWorkload'
+        if ($policy.PSObject.Properties['privateWorkload']) {
+            if (-not $RuntimeReview -or $null -eq (Get-Field $policy 'enrollment')) { return $null }
+            if (-not (Get-Command Test-CiPrivateWorkloadReview -ErrorAction SilentlyContinue)) { . (Join-Path $PSScriptRoot '_ciprivate.ps1') }
+            if (-not (Test-CiPrivateWorkloadReview $private $workflows $Branch)) { return $null }
+        }
         [string[]]$ordered=$sourceParts.ToArray();[Array]::Sort($ordered,[StringComparer]::Ordinal)
-        return [pscustomobject]@{SourceFingerprint=Get-RepositoryIdentityHash (($ordered-join"`n")+'|'+$raw);Workflows=$workflows}
+        return [pscustomobject]@{SourceFingerprint=Get-RepositoryIdentityHash (($ordered-join"`n")+'|'+$raw);Workflows=$workflows;PrivateWorkload=$private}
     }catch{return $null}
 }

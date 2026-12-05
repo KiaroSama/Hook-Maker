@@ -1,7 +1,7 @@
 # Count-bearing REST collections only. All pages share the existing transport
 # budget; a short/duplicate/changing page never becomes a successful subset.
 function Read-CiWorkloadCollection {
-    param([string]$Endpoint,[ValidateSet('workflow_runs','jobs','check_runs','statuses')][string]$Field,[string]$IdentityField='id',[string]$Sha='')
+    param([string]$Endpoint,[ValidateSet('workflow_runs','jobs','check_runs','statuses','runners')][string]$Field,[string]$IdentityField='id',[string]$Sha='')
     try {
         if(-not(Test-CiBatchEndpoint $Endpoint)-or$Endpoint-match'(?:\?|&)page='-or$Endpoint-cnotmatch'(?:\?|&)per_page=(50|100)(?:&|$)'){return $null}
         $size=[int]$Matches[1]

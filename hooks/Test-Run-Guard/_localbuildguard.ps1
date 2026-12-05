@@ -1,22 +1,25 @@
-# Local compilation and cache cleanup policy. Tokens are data; never run Cargo here.
-function Test-LocalBuildBypass {
-    param([string]$ProjectRoot, [switch]$Approved)
-    if ($Approved -or [string]$env:ALLOW_LOCAL_HEAVY_BUILD -eq '1') { return 'allow-env' }
-    if ([string]::IsNullOrWhiteSpace($ProjectRoot) -or [string]::IsNullOrWhiteSpace([string]$env:LOCALAPPDATA)) { return '' }
-    $dir = Join-Path $env:LOCALAPPDATA 'HookMaker\state'
-    if (-not [IO.Directory]::Exists($dir)) { return '' }
-    # CI keys the record by cwd and its recorded repo slug. A sibling's blocker does not apply here.
-    $roots = @($ProjectRoot.ToLowerInvariant(), (Normalize-Path $ProjectRoot).ToLowerInvariant())
-    foreach ($file in @(Get-ChildItem -LiteralPath $dir -Filter 'CiStatusCheck-External-*.txt' -File -ErrorAction SilentlyContinue)) {
-        if ($file.Length -gt 16384 -or ((Get-Date) - $file.LastWriteTime).TotalDays -gt 2) { continue }
-        try { $lines = @([IO.File]::ReadAllLines($file.FullName)) } catch { continue }
-        if ($lines.Count -lt 4 -or $lines[1] -notmatch '^[\w.-]+/[\w.-]+$') { continue }
-        if ($lines[2] -ne 'account-billing' -and $lines[3] -notmatch '(?i)quota (?:exceeded|exhausted|reached)') { continue }
-        foreach ($root in $roots) {
-            $key = Get-ShortHash ($root + '|' + $lines[1].ToLowerInvariant())
-            if ($file.BaseName -eq ('CiStatusCheck-External-' + $key)) { return 'ci-billing-block' }
-        }
+# Local CI and cache cleanup policy. Inspect command tokens without executing them.
+function Get-LocalCiOperation {
+    param([string]$Program, [string[]]$Arguments, [string[]]$Tokens, [string[]]$ExtraFragments)
+    if ($Program -eq 'act' -or ($Program -eq 'circleci' -and ($Arguments -join ' ') -match '^local (?:execute|run)\b') -or $Program -match '^(?:run-ci|invoke-ci)\.ps1$') { return 'ci' }
+    if ($Program -in @('pwsh','powershell')) {
+        $file = [Array]::IndexOf($Arguments,'-File')
+        if ($file -lt 0) { $file = [Array]::IndexOf($Arguments,'-file') }
+        if ($file -ge 0 -and $file + 1 -lt $Arguments.Count -and (Get-ProgramName $Arguments[$file+1]) -match '^(?:run-ci|invoke-ci)\.ps1$') { return 'ci' }
     }
+    if ((Test-SegmentIsGuarded $Tokens) -or $null -ne (Get-RecognizedTestCommand -Tokens $Tokens -ExtraFragments @($ExtraFragments | Where-Object { $_ }))) { return 'test' }
+    if ($Program -in @('ctest', 'vstest', 'tox', 'nox', 'nose2', 'vitest') -or ($Program -match '^(?:python(?:[23](?:\.\d+)?)?|py)$' -and ($Arguments -join ' ') -match '(?:^| )-m (?:unittest|pytest|tox|nox)\b')) { return 'test' }
+    $verbs = @($Arguments | Where-Object { $_ -notmatch '^-' })
+    $verb = if ($verbs.Count -gt 0) { $verbs[0] } else { '' }
+    if ($Program -in @('npm', 'pnpm', 'yarn', 'bun') -and $verb -in @('run', 'run-script', 'exec', 'dlx', 'x') -and $verbs.Count -gt 1) { $verb = $verbs[1] }
+    if ($Program -in @('npm','pnpm','yarn','bun','npx','deno','dotnet','go','mvn','mvnw','gradle','gradlew','flutter','swift','make','just','task') -and $verb -match '^(?:test(?::.+)?|check|verify|integrationTest|vet|jest|vitest|pytest)$') { return 'test' }
+    if (($Program -in @('npm','pnpm','yarn','bun','npx','deno','dotnet','go','mvn','mvnw','gradle','gradlew','flutter','swift','make','just','task') -and $verb -match '^(?:build(?::.+)?|publish|pack|package|assemble|compile)$') -or
+        ($Program -in @('go','mvn','mvnw') -and $verb -eq 'install') -or ($Program -eq 'make' -and $verb -eq 'install') -or
+        $Program -in @('msbuild','ninja','tsc','webpack','rustc','rustdoc','clippy-driver') -or
+        ($Program -eq 'vite' -and $verb -eq 'build') -or
+        ($Program -in @('docker','podman') -and ($Arguments -join ' ') -match '^(?:(?:image|buildx|compose) )?build\b') -or
+        ($Program -eq 'cmake' -and $Arguments -contains '--build') -or
+        ($Program -match '^(?:python(?:[23](?:\.\d+)?)?|py)$' -and ($Arguments -join ' ') -match '(?:^| )-m build\b')) { return 'build' }
     return ''
 }
 
@@ -35,24 +38,50 @@ function Test-ScopedCargoClean {
 }
 
 function Get-LocalHeavyBuildSegment {
-    param([string[]]$Segment, [switch]$HeadedApproved)
-    $envTokens = @($Segment | Where-Object { $_ -match '^[A-Za-z_][A-Za-z0-9_]*=' })
+    param([string[]]$Segment, [switch]$HeadedApproved, [string[]]$ExtraFragments, [int]$Depth = 0)
     $idx = -1; $wsl = $false
+    $scoped = $true
     for ($i = 0; $i -lt $Segment.Count; $i++) {
-        if ($Segment[$i] -match '^[A-Za-z_][A-Za-z0-9_]*=') { continue }
+        if ($Segment[$i] -match '^[A-Za-z_][A-Za-z0-9_]*=') {
+            $assignment = $Segment[$i]
+            while (($assignment.Split('"').Count % 2 -eq 0 -or $assignment.Split("'").Count % 2 -eq 0) -and $i + 1 -lt $Segment.Count) {
+                $i++; $assignment += ' ' + $Segment[$i]
+            }
+            continue
+        }
         $name = Get-ProgramName $Segment[$i]
         if ($name -eq 'wsl') { $wsl = $true; continue }
-        if ($wsl -and $Segment[$i] -in @('-d', '--distribution', '-u', '--user', '--cd')) { $i++; continue }
+        if ($wsl -and $Segment[$i] -in @('-d', '--distribution', '-u', '--user', '--cd')) {
+            if ($Segment[$i] -eq '--cd') { $scoped = $false }
+            $i++; continue
+        }
         if ($wsl -and $Segment[$i] -in @('-e', '--exec', '--')) { continue }
-        if ($name -in @('&', 'sudo', 'time', 'env', 'call')) { continue }
+        if ($name -in @('&','call','sudo','env','doas','nice','time','nohup','stdbuf','command','exec')) { continue }
         $idx = $i; break
     }
     if ($idx -lt 0) { return $null }
     $prog = Get-ProgramName $Segment[$idx]
     $argv = @($Segment | Select-Object -Skip ($idx + 1))
-    $argText = ' ' + ($argv -join ' ') + ' '
-    $summary = ($Segment | Select-Object -Skip $idx -First 6) -join ' '
+    $summary = $prog
     $kind = 'local-heavy-build'
+    $operation = 'build'
+    $commandTokens = @($Segment | Select-Object -Skip $idx)
+    if (@($argv | Where-Object { $_ -cmatch '^(?:-C|--(?:cwd|directory|prefix|manifest-path|project-dir))(?:=|$)' }).Count -gt 0) { $scoped = $false }
+    if ($Depth -lt 3 -and $prog -in $script:ShellPrograms) {
+        $option = @($argv | Where-Object { $_ -match '^(?:-command|/c|-l?c|-cl)$' } | Select-Object -First 1)
+        if ($option.Count -eq 1) {
+            $start = [Array]::IndexOf($argv, $option[0]) + 1
+            if ($start -lt $argv.Count) {
+                $inner = Split-CommandTokens -Text (Remove-InlineDataBlocks -Text ($argv[$start..($argv.Count - 1)] -join ' '))
+                foreach ($part in @(Split-LocalCiSegments $inner)) {
+                    if (Test-LocalCiContextChange $part) { $scoped = $false }
+                    $hits = @(Get-LocalHeavyBuildSegment -Segment $part -HeadedApproved:$HeadedApproved -ExtraFragments $ExtraFragments -Depth ($Depth + 1))
+                    foreach ($hit in $hits) { if ($null -ne $hit) { $hit.Scoped = $hit.Scoped -and $scoped; $hit } }
+                }
+            }
+            return
+        }
+    }
     $optionsEnd = [array]::IndexOf($argv, '--')
     $flags = @(if ($optionsEnd -lt 0) { $argv } else { $argv | Select-Object -First $optionsEnd })
     if ($prog -eq 'agent-desktop' -and -not $HeadedApproved -and $env:ALLOW_AGENT_DESKTOP_HEADED -ne '1' -and @($flags -cmatch '^--headed(?:=|$)').Count -gt 0) {
@@ -85,42 +114,59 @@ function Get-LocalHeavyBuildSegment {
                 if ($opt -cin @('-h', '--help')) { return $null }
             }
             $kind = 'local-rust-compile'
+            if ($sub -cin @('test', 't', 'nextest', 'tarpaulin', 'llvm-cov', 'bench', 'miri')) { $operation = 'test' }
         }
         else { return $null }
     }
     elseif ($prog -eq 'cargo-zigbuild') { $kind = 'local-rust-compile' }
-    elseif ($prog -eq 'dotnet' -and $argText -match '^\s+publish\s' -and $argText -match '\s(?:(?:-c|--configuration)[ =]?release\s|(?:-r|--runtime)\s)') { }
-    elseif ($prog -eq 'cmake' -and $argText -match '\s--build\s' -and $argText -match '\s--config[ =]release\s') { }
-    elseif ($prog -eq 'msbuild' -and $argText -match '\s[/-]p:configuration=release\s') { }
-    elseif ($prog -eq 'go' -and $argText -match '^\s+build\s' -and ($envTokens -match '^GOOS=') -and ($envTokens -match '^GOARCH=')) {
-        $summary = ($envTokens + $summary) -join ' '
+    else {
+        if (@($flags | Where-Object { $_ -cin @('-h','--help','--version') }).Count -gt 0) { return $null }
+        $operation = Get-LocalCiOperation -Program $prog -Arguments $argv -Tokens $commandTokens -ExtraFragments $ExtraFragments
+        if ($operation -eq '') { return $null }
     }
-    else { return $null }
-    return [pscustomobject]@{ Kind = $kind; CommandSummary = $summary; AllowBypass = ($kind -notin @('bare-cargo-clean', 'rust-stable-channel', 'desktop-headed')) }
+    return [pscustomobject]@{ Kind = $kind; CommandSummary = $summary; Operation = $operation; Scoped = $scoped; AllowBypass = ($kind -notin @('bare-cargo-clean', 'rust-stable-channel', 'desktop-headed')) }
 }
 
-function Get-LocalHeavyBuildFinding {
-    param([string[]]$Tokens, [string]$ProjectRoot, [switch]$Approved, [switch]$HeadedApproved)
-    $firstBuild = $null
+function Test-LocalCiContextChange {
+    param([string[]]$Tokens)
+    if ($Tokens.Count -eq 0) { return $false }
+    $program = Get-ProgramName $Tokens[0]
+    return ($program -in @('cd','chdir','pushd','popd','set-location','push-location','pop-location') -or
+        @($Tokens | Where-Object { $_ -match '^GIT_(?:DIR|WORK_TREE)=' }).Count -gt 0)
+}
+
+function Split-LocalCiSegments {
+    param([string[]]$Tokens)
     # The shared tokenizer separates newlines, but leaves an attached semicolon in the token.
     $split = foreach ($token in $Tokens) {
         if ($token.Length -gt 1 -and $token.EndsWith(';')) { $token.TrimEnd(';'); ';' } else { $token }
     }
-    foreach ($segment in @(Split-CommandSegments -Tokens @($split))) {
-        $hit = Get-LocalHeavyBuildSegment -Segment $segment -HeadedApproved:$HeadedApproved
-        if ($null -eq $hit) { continue }
-        if (-not $hit.AllowBypass) {
-            $reason = switch ($hit.Kind) {
-                'desktop-headed' { 'Use agent-desktop Cross-platform Headless (semantic_api). Never switch to --headed after POLICY_DENIED or ACTION_NOT_SUPPORTED. Headed mode needs explicit user approval.' }
-                'rust-stable-channel' { 'Use plain cargo/rustc/rustfmt with one pinned toolchain: Windows 1.100.1-x86_64-pc-windows-msvc; WSL 1.100.1-x86_64-unknown-linux-gnu. Run rustup set auto-install disable. To upgrade: rustup toolchain install <ver>, rustup default <ver>, update rust-toolchain.toml, then rustup toolchain uninstall <old>.' }
-                default { 'Bare cargo clean wipes the shared build-dir for every project. Use cargo clean --workspace or cargo clean -p <package>; preview with --dry-run first.' }
+    return (Split-CommandSegments -Tokens @($split))
+}
+
+function Get-LocalHeavyBuildFinding {
+    param([string[]]$Tokens, [string]$ProjectRoot, $HookInput, [switch]$HeadedApproved, [string[]]$ExtraFragments)
+    $firstBuild = $null; $consent = $null
+    $scoped = $true
+    foreach ($segment in @(Split-LocalCiSegments $Tokens)) {
+        if (Test-LocalCiContextChange $segment) { $scoped = $false }
+        foreach ($hit in @(Get-LocalHeavyBuildSegment -Segment $segment -HeadedApproved:$HeadedApproved -ExtraFragments $ExtraFragments)) {
+            if ($null -eq $hit) { continue }
+            if (-not $hit.AllowBypass) {
+                $reason = switch ($hit.Kind) {
+                    'desktop-headed' { 'Use agent-desktop Cross-platform Headless (semantic_api). Never switch to --headed after POLICY_DENIED or ACTION_NOT_SUPPORTED. Headed mode needs explicit user approval.' }
+                    'rust-stable-channel' { 'Use plain cargo/rustc/rustfmt with one pinned toolchain: Windows 1.100.1-x86_64-pc-windows-msvc; WSL 1.100.1-x86_64-unknown-linux-gnu. Run rustup set auto-install disable. To upgrade: rustup toolchain install <ver>, rustup default <ver>, update rust-toolchain.toml, then rustup toolchain uninstall <old>.' }
+                    default { 'Bare cargo clean wipes the shared build-dir for every project. Use cargo clean --workspace or cargo clean -p <package>; preview with --dry-run first.' }
+                }
+                return ($hit | Add-Member -NotePropertyName Reason -NotePropertyValue $reason -PassThru)
             }
-            return ($hit | Add-Member -NotePropertyName Reason -NotePropertyValue $reason -PassThru)
+            if ($null -eq $consent) { $consent = Get-LocalCiConsent -HookInput $HookInput -ProjectRoot $ProjectRoot }
+            if ($scoped -and $hit.Scoped -and ($consent -eq 'ci' -or $consent -eq $hit.Operation)) { continue }
+            if ($null -eq $firstBuild) { $firstBuild = $hit }
         }
-        if ($null -eq $firstBuild) { $firstBuild = $hit }
     }
-    if ($null -eq $firstBuild -or (Test-LocalBuildBypass -ProjectRoot $ProjectRoot -Approved:$Approved) -ne '') { return $null }
-    $reason = 'GitHub Actions CI is the sole build route unless the user approves a local build for this task or a CI billing/quota block is verified. Keep one project-named binary: <project>/bin/<project>.exe (POSIX <project>/bin/<project>).'
+    if ($null -eq $firstBuild) { return $null }
+    $reason = 'Local CI, tests and builds require explicit user consent for this task and repository. Use hosted CI; billing/quota grants no consent. Ask the user to submit ::allow-local-ci "<absolute project root>" ' + $firstBuild.Operation + '; run there. Keep one project-named binary: <project>/bin/<project>.exe (POSIX <project>/bin/<project>).'
     if ($firstBuild.Kind -eq 'local-rust-compile') {
         $reason += ' Debug cargo test + cargo clippy --all-targets left 24.16 GB in target/. Local checks: cargo fmt --check, git diff --check.'
     }

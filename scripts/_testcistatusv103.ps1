@@ -7,8 +7,8 @@ $v103Pend = New-GitRepo 'v103pend'
 $v103PendSha = Get-HeadSha $v103Pend
 Set-Mock -RunJson '[{"databaseId":71,"name":"CI","workflowName":"CI","status":"in_progress","conclusion":null}]' -ExpectedSha $v103PendSha
 $r = Fire -HookPath $CiHook -Cwd $v103Pend -EventName 'Stop'
-Check 'V103 Write-Block -Watch names installed jq (jq-1.8.2) and gh --jq' (
-    $r.Out -match 'silent background watcher until ALL jobs finish' -and $r.Out -match 'jq-1\.8\.2' -and $r.Out -match 'gh --jq') $r.Out
+Check 'V106 CI continuation points to the installed silent jq watcher' (
+    $r.Out -match '"decision":"block"' -and $r.Out -match '\-WaitForCi' -and $r.Out -match 'gh --jq' -and $r.Out -notmatch 'systemMessage') $r.Out
 
 $v103Skip = New-GitRepo 'v103skip'
 $v103SkipSha = Get-HeadSha $v103Skip

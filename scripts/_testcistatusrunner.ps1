@@ -130,8 +130,8 @@ if ($args.Count -ge 2 -and $args[0] -eq 'api' -and [string]$args[1] -match '^rep
         if ($case.Why -eq 'a ruleset requiring checks') { Set-Content (Join-Path $MockDir 'rules.json') '[{"type":"required_status_checks"}]' -Encoding utf8 }
         if ($case.Why -like 'an unreadable*') { Set-Content (Join-Path $MockDir 'branch_exit.txt') '1' }
         $r = Fire -HookPath $CiHook -Cwd $repo -EventName 'Stop'
-        $expectedReason = if ($case.Why -eq 'no skip marker') { 'no runs are registered yet' } else { 'docs carryover UNVERIFIED' }
-        Check ('k: ' + $case.Why + ' keeps the evidence block') ($r.Out -match '"systemMessage"' -and $r.Out -notmatch '"decision"' -and $r.Out -match $expectedReason) $r.Out
+        $expected = if ($case.Why -eq 'no skip marker') { $r.Out -match '"decision":"block"' -and $r.Out -match '\-WaitForCi' -and $r.Out -notmatch 'systemMessage' } else { $r.Out -match '"systemMessage"' -and $r.Out -notmatch '"decision"' -and $r.Out -match 'docs carryover UNVERIFIED' }
+        Check ('k: ' + $case.Why + ' keeps the evidence block') $expected $r.Out
     }
     $unverified = New-PushedCiRepo 'ci-docs-unverified'
     $null = Add-PushedCommit -Repo $unverified -Files @{ 'README.md' = 'd' } -Message 'docs: readme [skip ci]'

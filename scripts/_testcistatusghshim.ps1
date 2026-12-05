@@ -23,6 +23,20 @@ if($a.Count-ge2-and$a[0]-eq'pr'-and$a[1]-eq'list'){
 }
 if($a.Count-lt2-or$a[0]-ne'api'){exit 1}
 $endpoint=[string]$a[1];$page=1
+if ($endpoint -cmatch '^repos/[\w.-]+/[\w.-]+/branches/main$' -and $a.Count -eq 4 -and $a[2] -eq '--jq' -and $a[3] -eq '.commit.sha') {
+    $branchPath = Join-Path $mockDir 'remote-tip.txt'
+    if (-not [IO.File]::Exists($branchPath)) { exit 1 }
+    Write-Output ([IO.File]::ReadAllText($branchPath).Trim())
+    exit 0
+}
+if ($endpoint -cmatch '^repos/([\w.-]+/[\w.-]+)$') {
+    $repo = $Matches[1]; $visibility = 'public'
+    $path = Join-Path $mockDir 'visibility.txt'
+    if ([IO.File]::Exists($path)) { $visibility = [IO.File]::ReadAllText($path).Trim() }
+    if ($visibility -eq 'unknown') { exit 1 }
+    Write-Output (@{ full_name = $repo; visibility = $visibility; private = ($visibility -eq 'private') } | ConvertTo-Json -Compress)
+    exit 0
+}
 if($endpoint-match'[?&]page=(\d+)'){$page=[int]$Matches[1]}
 # Explicit raw fixture responses exercise reviewed jobs through the real Stop
 # entry; production never expands expectations from these observed responses.

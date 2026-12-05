@@ -58,14 +58,9 @@
     Check 'Claude: the completion context explicitly says CI is NOT verified green' ($r.Out -match 'CI UNVERIFIED' -and $r.Out -match 'external' ) $r.Out
     Check 'Claude: the context names repo, short sha, classification and sanitized reason' ($r.Out -match 'testowner/testrepo-ext1' -and $r.Out -match ($extSha1.Substring(0, 7)) -and $r.Out -match 'github-outage' -and $r.Out -match 'status page reports a full outage') $r.Out
     Check 'Claude: the context denies success and instructs not to claim CI passed' ($r.Out -match 'CI UNVERIFIED' -and $r.Out -match 'Report blocker, never green') $r.Out
-    # F14: a confirmed blocker is the ONE case the rules let the heavy pass run
-    # locally, so the notice says what to do next instead of only naming the blocker.
-    Check 'Claude: the notice states the evidenced CI blocker and final-tree guarded fallback' (
-        $r.Out -match 'recorded external blocker for' -and
-        $r.Out -match 'CI unavailable: final-tree guarded pass') $r.Out
-    Check 'Claude: the notice requires dated command/evidence and per-task re-verification' (
-        $r.Out -match 'UTC evidence .ai/TESTING_NOTES.md' -and
-        $r.Out -match 'recheck per task') $r.Out
+    Check 'Claude: the notice names public cloud recovery without authorizing local work' (
+        $r.Out -match 'recorded external blocker for' -and $r.Out -match 'native GitHub-hosted' -and
+        $r.Out -match 'No local fallback' -and $r.Out -notmatch 'guarded pass|sengi\.run|circleci\.com') $r.Out
 
     # Codex: same message text, but through the officially supported common
     # systemMessage field - no hookSpecificOutput/additionalContext (undocumented

@@ -20,6 +20,7 @@ function Invoke-CiPagedSnapshotRegression {
     }
     function Read-CiWorkloadApi {
         param([string]$Endpoint)
+        if ($Endpoint -ceq 'repos/owner/repo') { return [pscustomobject]@{full_name='owner/repo'; visibility='public'; private=$false} }
         $page=1;if($Endpoint-match'&page=(\d+)$'){$page=[int]$Matches[1]}
         if($Endpoint-match'/actions/runs\?'){
             $rows=@(for($id=($page-1)*50+1;$id-le[Math]::Min($page*50,51);$id++){
@@ -80,6 +81,7 @@ function Invoke-CiPaginationRegression {
     $script:PageCase='complete';$script:PageCalls=0
     function Read-CiWorkloadApi {
         param([string]$Endpoint)
+        if ($Endpoint -ceq 'repos/owner/repo') { return [pscustomobject]@{full_name='owner/repo'; visibility='public'; private=$false} }
         $script:PageCalls++
         $page=1;if($Endpoint-match'&page=(\d+)$'){$page=[int]$Matches[1]}
         if($script:PageCase-eq'api'-and$page-eq2){return $null}

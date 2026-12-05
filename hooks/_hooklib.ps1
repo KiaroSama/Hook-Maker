@@ -238,7 +238,7 @@ function Write-HookResult {
         $Message=$text;$Reason=$text
         if([string]::IsNullOrWhiteSpace($FindingFingerprint)){$FindingFingerprint=Get-ShortHash $text}
         # Claim by fingerprint (A->B->A cannot refund it), except for hard denies on every retry.
-        if ($Kind -ne 'deny' -or $Condition -notin @('skill-manifest-parity','bare-cargo-clean','rust-stable-channel','desktop-headed')) { try {
+        if ($Kind -ne 'deny' -or $Condition -notin @('skill-manifest-parity','bare-cargo-clean','rust-stable-channel','desktop-headed','local-ci-consent')) { try {
             $cwd=[string](Get-Field $HookInput cwd)
             $identity=Get-DeliveryIdentity $HookInput
             if($cwd-eq''-or$identity-eq''){return [pscustomobject]@{Emitted=$false;Shape='none';ExitCode=0;Degraded=$false;DegradedReason=''}}
@@ -820,10 +820,12 @@ function Get-HookSuppressionIdentity {
 # 'required-workflow' (spec 036): a user-mandated chain/rules gate blocks once.
 $script:HookFindingSeverity = @{
     'secret-exposure'='block'; 'unsafe-delete'='block'; 'data-loss'='block'
-    'live-or-leaked-test-process'='block'; 'required-workflow'='block'; 'skill-manifest-parity'='block'; 'bare-cargo-clean'='block'; 'rust-stable-channel'='block'; 'desktop-headed'='block'; 'advisory'='advisory'; 'unknown'='silent'
+    'live-or-leaked-test-process'='block'; 'required-workflow'='block'; 'local-ci-consent'='block'; 'skill-manifest-parity'='block'; 'bare-cargo-clean'='block'; 'rust-stable-channel'='block'; 'desktop-headed'='block'; 'advisory'='advisory'; 'unknown'='silent'
 }
 function Get-HookFindingKind {
     param([string]$HookName,[string]$Condition='advisory')
+    # Per-task local consent cannot be replaced by a persisted enforcement flag.
+    if ($HookName -ceq 'Test-Run-Guard' -and $Condition -ceq 'local-ci-consent') { return 'block' }
     $settings=Get-Variable HookPolicySettings -Scope Script -ValueOnly -ErrorAction SilentlyContinue
     if($null-ne$settings){
         $key=switch($HookName){'Rules-Check'{'RULES_CONFIRMATION_ENFORCEMENT'};'Skills-Check'{'SKILLS_SUMMARY_ENFORCEMENT'};'Mcp-Usage-Check'{'MCP_SUMMARY_ENFORCEMENT'};default{'HOOK_ENFORCEMENT'}}

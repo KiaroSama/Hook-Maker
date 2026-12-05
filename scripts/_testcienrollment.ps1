@@ -36,6 +36,7 @@ function Invoke-CiEnrollmentRegression {
             $checks=@(for($i=0;$i-lt$Size;$i++){@{id=(100+$i);head_sha=$sha;status='completed';conclusion='success'}})
             function Read-CiWorkloadApi {
                 param($Endpoint)
+                if ($Endpoint -ceq 'repos/owner/repo') { return [pscustomobject]@{full_name='owner/repo'; visibility='public'; private=$false} }
                 if($script:EnrollmentCase-eq'api-unavailable'){return $null}
                 if($Endpoint-match'/actions/runs\?'){return $script:EnrollmentRuns}
                 if($Endpoint-match'/attempts/1/jobs'){return $script:EnrollmentJobs}

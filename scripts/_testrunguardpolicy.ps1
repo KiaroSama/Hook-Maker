@@ -154,33 +154,48 @@
 
 
     # =====================================================================
-    Write-Host '--- V103: local heavy/release builds are GitHub-only; lightweight checks pass ---' -ForegroundColor Cyan
+    Write-Host '--- V106: local CI, builds and tests require current authorization ---' -ForegroundColor Cyan
     $hcLb = New-IsolatedHookCopy
-    foreach ($heavy in @('cargo build --release', 'cargo build -r', 'cargo build --profile release', 'cargo zigbuild --release', 'cross build --release --target aarch64-unknown-linux-gnu', 'dotnet publish -c Release -r win-x64', 'cmake --build out --config Release', 'msbuild app.sln /p:Configuration=Release', 'GOOS=linux GOARCH=arm64 go build ./...')) {
-        $rLb = Fire -HookPath $hcLb.Script -Cwd $Proj -EventName 'PreToolUse' -Command $heavy -LocalAppData $hcLb.LocalAppData
-        Check ('V103 heavy build flagged: ' + $heavy) ((Get-Message $rLb.Out) -match 'LOCAL HEAVY BUILD' -and (Get-Message $rLb.Out) -match 'GitHub Actions CI is the sole build route' -and (Get-Message $rLb.Out) -match '<project>/bin/<project>\.exe') $rLb.Out
+    foreach ($heavy in @('cargo build --release', 'cargo build -r', 'cargo build --profile release', 'cargo zigbuild --release', 'cross build --release --target aarch64-unknown-linux-gnu', 'dotnet publish -c Release -r win-x64', 'cmake --build out --config Release', 'msbuild app.sln /p:Configuration=Release', 'GOOS=linux GOARCH=arm64 go build ./...', 'npm run build', 'dotnet build', 'pytest -q', 'python -m unittest', 'go test ./...', 'act -j test', 'circleci local execute', 'pwsh -File scripts/Run-Tests-Guarded.ps1', 'bash -lc "npm test"', 'wsl.exe -d Ubuntu -- go build ./...')) {
+        $rLb = Fire -HookPath $hcLb.Script -Cwd $Proj -EventName 'PreToolUse' -Command $heavy -LocalAppData $hcLb.LocalAppData -RequireConsent
+        Check ('V106 denies local work: ' + $heavy) ($rLb.Out -match '"permissionDecision"\s*:\s*"deny"' -and (Get-Message $rLb.Out) -match 'Local CI, tests and builds require' -and (Get-Message $rLb.Out) -match '<project>/bin/<project>\.exe') $rLb.Out
     }
-    foreach ($light in @('cargo fmt --check', 'cargo fmt', 'cargo --version', 'cargo -V', 'cargo metadata', 'cargo tree', 'git diff --check', 'go vet ./...', 'npm run build', 'dotnet build')) {
-        $rLb = Fire -HookPath $hcLb.Script -Cwd $Proj -EventName 'PreToolUse' -Command $light -LocalAppData $hcLb.LocalAppData
-        Check ('V103 lightweight command not flagged: ' + $light) ((Get-Message $rLb.Out) -notmatch 'LOCAL HEAVY BUILD') $rLb.Out
+    foreach ($light in @('cargo fmt --check', 'cargo fmt', 'cargo --version', 'cargo -V', 'cargo metadata', 'cargo tree', 'git diff --check', 'dotnet build --help')) {
+        $rLb = Fire -HookPath $hcLb.Script -Cwd $Proj -EventName 'PreToolUse' -Command $light -LocalAppData $hcLb.LocalAppData -RequireConsent
+        Check ('V106 lightweight command not denied: ' + $light) ($rLb.Exit -eq 0 -and $rLb.Out -eq '') $rLb.Out
     }
-    $hcLbAdv = New-IsolatedHookCopy -EnvOverrides @{ TEST_GUARD_ADVISORY_ONLY = '1' }
-    $rLb = Fire -HookPath $hcLbAdv.Script -Cwd $Proj -EventName 'PreToolUse' -Command 'cargo build --release' -LocalAppData $hcLbAdv.LocalAppData
-    Check 'V103 advisory mode reports the heavy build without a deny' ($rLb.Out -notmatch '"permissionDecision":"deny"' -and (Get-Message $rLb.Out) -match 'ADVISORY ONLY.*LOCAL HEAVY BUILD') $rLb.Out
-    $hcLbAllow = New-IsolatedHookCopy -EnvOverrides @{ ALLOW_LOCAL_HEAVY_BUILD = '1' }
-    $rLb = Fire -HookPath $hcLbAllow.Script -Cwd $Proj -EventName 'PreToolUse' -Command 'cargo build --release' -LocalAppData $hcLbAllow.LocalAppData
-    Check 'V103 ALLOW_LOCAL_HEAVY_BUILD=1 bypasses the finding' ((Get-Message $rLb.Out) -notmatch 'LOCAL HEAVY BUILD') $rLb.Out
-    $hcLbBill = New-IsolatedHookCopy
-    $lbState = Join-Path $hcLbBill.LocalAppData 'HookMaker\state'; [void][IO.Directory]::CreateDirectory($lbState)
+    $hcLbAllow = New-IsolatedHookCopy -EnvOverrides @{ ALLOW_LOCAL_HEAVY_BUILD = '1'; TEST_GUARD_ADVISORY_ONLY = '1' }
+    $lbState = Join-Path $hcLbAllow.LocalAppData 'HookMaker\state'; [void][IO.Directory]::CreateDirectory($lbState)
     $lbKey = & { . $HookLib; Get-ShortHash ($Proj.ToLowerInvariant() + '|owner/repo') }
     $now = [DateTime]::UtcNow.ToString('o')
-    [IO.File]::WriteAllLines((Join-Path $lbState ('CiStatusCheck-External-' + $lbKey + '.txt')), @('sha', 'owner/repo', 'account-billing', 'spending limit reached (billing)', $now, 'fp', $now))
-    $rLb = Fire -HookPath $hcLbBill.Script -Cwd $Proj -EventName 'PreToolUse' -Command 'cargo build --release' -LocalAppData $hcLbBill.LocalAppData
-    Check 'V103 confirmed CI billing block bypasses the finding' ((Get-Message $rLb.Out) -notmatch 'LOCAL HEAVY BUILD') $rLb.Out
+    $billPath = Join-Path $lbState ('CiStatusCheck-External-' + $lbKey + '.txt')
+    [IO.File]::WriteAllLines($billPath, @('sha', 'owner/repo', 'account-billing', 'spending limit reached (billing)', $now, 'fp', $now))
+    $rLb = Fire -HookPath $hcLbAllow.Script -Cwd $Proj -EventName 'PreToolUse' -Command 'cargo build --release' -LocalAppData $hcLbAllow.LocalAppData -RequireConsent
+    Check 'V106 persistent flags and billing never authorize local work' ($rLb.Out -match '"permissionDecision"\s*:\s*"deny"') $rLb.Out
+    [IO.File]::WriteAllLines($billPath, @('sha', 'owner/repo', 'runner-unavailable', 'quota exceeded', $now, 'fp', $now))
+    $rLb = Fire -HookPath $hcLbAllow.Script -Cwd $Proj -EventName 'PreToolUse' -Command 'cargo build --release' -LocalAppData $hcLbAllow.LocalAppData -RequireConsent
+    Check 'V106 quota receipt also leaves the local gate closed' ($rLb.Out -match '"permissionDecision"\s*:\s*"deny"') $rLb.Out
+    $testConsent = '::allow-local-ci "' + $Proj + '" test'
+    foreach ($case in @(
+        @{ Name='other repository'; Prompt=('::allow-local-ci "' + $Work + '" test') },
+        @{ Name='other operation'; Prompt=('::allow-local-ci "' + $Proj + '" build') },
+        @{ Name='stale task'; Prompt=$testConsent; CurrentPrompt='Check the cloud result instead' },
+        @{ Name='unrelated user text'; Prompt=('Show me how to use ' + $testConsent) },
+        @{ Name='assistant text'; Prompt=$testConsent; Assistant=$true }
+    )) {
+        $auth = @{ ConsentPrompt=$case.Prompt }; if ($case.ContainsKey('CurrentPrompt')) { $auth.CurrentPrompt=$case.CurrentPrompt }; if ($case.ContainsKey('Assistant')) { $auth.AssistantConsent=$true }
+        $rLb = Fire -HookPath $hcLb.Script -Cwd $Proj -EventName 'PreToolUse' -Command 'cargo test' -LocalAppData $hcLb.LocalAppData -RequireConsent @auth
+        Check ('V106 no consent from ' + $case.Name) ($rLb.Out -match '"permissionDecision"\s*:\s*"deny"') $rLb.Out
+    }
+    foreach ($codex in @($false, $true)) {
+        $rLb = Fire -HookPath $hcLb.Script -Cwd $Proj -EventName 'PreToolUse' -Command 'dotnet build' -LocalAppData $hcLb.LocalAppData -RequireConsent -ConsentPrompt ('::allow-local-ci "' + $Proj + '" build') -NoClaudeProjectDir:$codex
+        Check ('V106 current exact build consent; Codex=' + $codex) ($rLb.Exit -eq 0 -and $rLb.Out -eq '' -and $rLb.Err -eq '') ($rLb.Out + $rLb.Err)
+    }
     # Exercise the recognizer in-process; the two wire tests below prove the gate.
     & {
         $guardRoot = Split-Path -Parent $hcLb.Script
         . (Join-Path $Work '_commandtokens.ps1')
+        . (Join-Path $guardRoot '_commandanalysis.ps1')
         . (Join-Path $guardRoot '_localbuildguard.ps1')
         foreach ($sub in @('build', 'b', 'test', 't', 'check', 'c', 'clippy --all-targets', 'bench', 'doc', 'run', 'r', 'nextest run', 'tarpaulin', 'llvm-cov', 'package', 'publish')) {
             $hit = Get-LocalHeavyBuildSegment -Segment @(Split-CommandTokens -Text ('cargo ' + $sub))
@@ -194,7 +209,7 @@
             Check ('V104 clean needs real scope or preview: ' + $unscope) ($null -ne $hit -and $hit.Kind -eq 'bare-cargo-clean' -and -not $hit.AllowBypass) $hit
         }
     }
-    $rLb = Fire -HookPath $hcLb.Script -Cwd $Proj -EventName 'PreToolUse' -Command 'cargo test' -LocalAppData $hcLb.LocalAppData
+    $rLb = Fire -HookPath $hcLb.Script -Cwd $Proj -EventName 'PreToolUse' -Command 'cargo test' -LocalAppData $hcLb.LocalAppData -RequireConsent
     $cargoMsg = Get-Message $rLb.Out
     Check 'V104 debug cargo test denies with cache-safe alternatives' ($rLb.Out -match '"permissionDecision"\s*:\s*"deny"' -and $cargoMsg -match '24\.16 GB' -and $cargoMsg -match 'cargo fmt --check' -and $cargoMsg -match 'git diff --check') $rLb.Out
     $rLb = Fire -HookPath $hcLbAllow.Script -Cwd $Proj -EventName 'PreToolUse' -Command 'cargo test --all' -LocalAppData $hcLbAllow.LocalAppData

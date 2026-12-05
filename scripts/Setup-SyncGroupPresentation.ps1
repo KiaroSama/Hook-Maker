@@ -213,7 +213,7 @@ $script:HookMeta = @{
     # private CiStatus input review survives updates, never substitutes for CI.
     # Reviewed inapplicable skips bind exact attempt/check IDs, not execution.
     # Selected input enrollment binds source/context and survives managed updates.
-    'Ci-Status-Check'                  = @{ Order = 4;  When = 'post'; Text = 'verifies GitHub checks of the exact pushed commit' }
+    'Ci-Status-Check'                  = @{ Order = 4;  When = 'post'; Text = 'verifies hosted CI on the exact pushed commit; quiet wait' }
     'Dependabot-Check'                 = @{ Order = 5;  When = 'pre';  Text = 'reports pending Dependabot pull requests' }
     # Both advisory manifest scanners use bounded project-only discovery; partial
     # coverage is UNKNOWN. Their clients, events and registered timeouts stay fixed.
@@ -261,7 +261,7 @@ $script:HookMeta = @{
     # Docs-Freshness-Check above.
     'Test-Plan-Check'                  = @{ Order = 23; When = 'pre';  Text = 'surfaces test-health policy before test or CI work'; Events = @('SessionStart', 'UserPromptSubmit'); Timeout = 45 }
     # Shared repository evidence must finish inside its unchanged 4s deadline.
-    'Test-Run-Guard'                   = @{ Order = 24; When = 'both'; Text = 'bounded, identity-safe runner; shell calls only'; Events = @('PreToolUse', 'PostToolUse'); Timeout = 30 }
+    'Test-Run-Guard'                   = @{ Order = 24; When = 'both'; Text = 'current local consent; bounded, identity-safe runner'; Events = @('PreToolUse', 'PostToolUse'); Timeout = 30 }
     # Explicit legacy-missing disposition pins original absence and human hash;
     # completed-failure repeats stay UNRESOLVED without forcing continuation.
     # Final pins follow acquisition; no current proof or active/unknown waiver.

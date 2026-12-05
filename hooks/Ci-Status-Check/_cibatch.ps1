@@ -23,8 +23,8 @@ function Test-CiBatchEndpoint {
     # No URL, fragment, headers, arbitrary query keys, dot segments or gh expansion.
     $parts = $Endpoint.Split('?')
     if ($parts.Count -gt 2) { return $false }
-    $prefix = '^repos/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+/'
-    $tail = '(?:actions/runs(?:/[1-9][0-9]*(?:/attempts/[1-9][0-9]*/jobs|/jobs)?)?|commits/[0-9a-fA-F]{40}/(?:check-runs|status)|check-runs/[1-9][0-9]*/annotations|(?:branches|rules/branches)/[A-Za-z0-9_%./-]+)$'
+    $prefix = '^repos/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+'
+    $tail = '(?:/(?:actions/runs(?:/[1-9][0-9]*(?:/attempts/[1-9][0-9]*/jobs|/jobs)?)?|commits/[0-9a-fA-F]{40}/(?:check-runs|status)|check-runs/[1-9][0-9]*/annotations|actions/runners|(?:branches|rules/branches)/[A-Za-z0-9_%./-]+))?$'
     if ($parts[0] -cnotmatch ($prefix+$tail)) { return $false }
     foreach ($segment in ($parts[0] -split '/')) {
         try { $decoded = [Uri]::UnescapeDataString($segment) } catch { return $false }

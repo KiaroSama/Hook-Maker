@@ -33,7 +33,7 @@
     Check 'SH06 a self-hosted workflow triggered by push is not manual' (-not (Test-ManualSelfHostedRepo -ProjectRoot $shPushed))
     Set-Mock -ExpectedSha (Get-HeadSha $shPushed)
     $r = Fire -HookPath $CiHook -Cwd $shPushed -EventName 'Stop'
-    Check 'SH07 twin: a push-triggered repo with no run still gets the ordinary wait block' ($r.Out -match 'no runs are registered yet' -and $r.Out -notmatch 'not yet dispatched') $r.Out
+    Check 'SH07 twin: a push-triggered repo with no run requests a quiet wait' ($r.Out -match '"decision":"block"' -and $r.Out -match '\-WaitForCi' -and $r.Out -notmatch 'systemMessage') $r.Out
 
     $hostedManual = New-GitRepo 'hosted-manual'
     New-Item -ItemType Directory -Path (Join-Path $hostedManual '.github/workflows') -Force | Out-Null

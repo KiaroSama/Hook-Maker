@@ -45,15 +45,45 @@ function New-IsolatedHookCopy {
     return [pscustomobject]@{ Script = (Join-Path $dir 'Test-Run-Guard.ps1'); LocalAppData = $fakeLocal }
 }
 
+# Older cases exercise downstream guards with an explicitly authorized fixture command.
+function Add-GuardConsentFixture {
+    param($Payload, [string]$LocalAppData, [string]$Client, [string]$Prompt, [string]$CurrentPrompt, [switch]$Assistant)
+    & {
+        . $HookLib
+        $savedLocal = $env:LOCALAPPDATA; $savedClient = $env:HOOKMAKER_CLIENT
+        try {
+            $env:LOCALAPPDATA = $LocalAppData; $env:HOOKMAKER_CLIENT = $Client
+            Register-UserTaskBoundary ([pscustomobject]@{ hook_event_name = 'UserPromptSubmit'; cwd = $Payload.cwd; session_id = $Payload.session_id; prompt = $CurrentPrompt; turn_id = $Payload['turn_id'] })
+        }
+        finally { $env:LOCALAPPDATA = $savedLocal; $env:HOOKMAKER_CLIENT = $savedClient }
+    }
+    $role = if ($Assistant) { 'assistant' } else { 'user' }
+    $record = if ($Client -eq 'codex') {
+        @{ type = 'event_msg'; payload = @{ type = $role + '_message'; message = $Prompt } }
+    } else {
+        @{ type = $role; sessionId = $Payload.session_id; cwd = $Payload.cwd; message = @{ role = $role; content = $Prompt } }
+    }
+    $Payload.transcript_path = Join-Path $Work ('consent-' + [guid]::NewGuid().ToString('N') + '.jsonl')
+    Write-Utf8 $Payload.transcript_path (($record | ConvertTo-Json -Depth 6 -Compress) + "`n")
+}
+
 function Fire {
     param(
         [string]$HookPath, [string]$Cwd, [string]$EventName, [string]$Command,
-        [string[]]$CommandArray, [string]$LocalAppData, [switch]$NoClaudeProjectDir, [string]$Exe = 'pwsh', [string]$SessionId = ([guid]::NewGuid().ToString('N'))
+        [string[]]$CommandArray, [string]$LocalAppData, [switch]$NoClaudeProjectDir, [string]$Exe = 'pwsh', [string]$SessionId = ([guid]::NewGuid().ToString('N')),
+        [switch]$RequireConsent, [AllowEmptyString()][string]$ConsentPrompt, [string]$CurrentPrompt, [switch]$AssistantConsent
     )
     $toolInput = @{ description = 'x' }
     if ($PSBoundParameters.ContainsKey('CommandArray')) { $toolInput['command'] = @($CommandArray) }
     else { $toolInput['command'] = $Command }
     $obj = @{ session_id = $SessionId; cwd = $Cwd; hook_event_name = $EventName; tool_name = 'Bash'; tool_input = $toolInput }
+    $client = if ($NoClaudeProjectDir) { 'codex' } else { 'claude' }
+    if ($EventName -eq 'PreToolUse' -and (-not $RequireConsent -or $PSBoundParameters.ContainsKey('ConsentPrompt'))) {
+        if (-not $PSBoundParameters.ContainsKey('ConsentPrompt')) { $ConsentPrompt = '::allow-local-ci "' + $Cwd + '" ci' }
+        if (-not $PSBoundParameters.ContainsKey('CurrentPrompt')) { $CurrentPrompt = $ConsentPrompt }
+        if ($client -eq 'codex') { $obj.turn_id = 'fixture-' + [guid]::NewGuid().ToString('N') }
+        Add-GuardConsentFixture $obj $LocalAppData $client $ConsentPrompt $CurrentPrompt -Assistant:$AssistantConsent
+    }
     $payload = $obj | ConvertTo-Json -Depth 6
     $token = [guid]::NewGuid().ToString('N').Substring(0, 8)
     $inFile = Join-Path $Work ('in-' + $token + '.json')
@@ -73,6 +103,7 @@ function Fire {
         # case. Set it explicitly to '' rather than omitting the key.
         $childEnv = @{ PATH = $env:PATH; LOCALAPPDATA = $LocalAppData }
         $childEnv['CLAUDE_PROJECT_DIR'] = if ($NoClaudeProjectDir) { '' } else { $Cwd }
+        $childEnv['HOOKMAKER_CLIENT'] = $client
         $startArgs.Environment = $childEnv
     }
     $proc = Start-Process @startArgs

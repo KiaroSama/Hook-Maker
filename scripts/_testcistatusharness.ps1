@@ -43,7 +43,7 @@ function Fire {
     }
     if ((Get-Command Start-Process).Parameters.ContainsKey('Environment')) {
         $claudeProjectDir = if ($Client -eq 'claude') { $Cwd } else { '' }
-        $startArgs.Environment = @{ PATH = $env:PATH; GH_MOCK_DIR = $env:GH_MOCK_DIR; LOCALAPPDATA = $env:LOCALAPPDATA; CLAUDE_PROJECT_DIR = $claudeProjectDir }
+        $startArgs.Environment = @{ PATH = $env:PATH; GH_MOCK_DIR = $env:GH_MOCK_DIR; LOCALAPPDATA = $env:LOCALAPPDATA; CLAUDE_PROJECT_DIR = $claudeProjectDir; HOOKMAKER_CLIENT = $Client }
     }
     $proc = Start-Process @startArgs
     # Windows PowerShell can lose ExitCode for a redirected child without this handle.
@@ -66,8 +66,8 @@ function Fire {
 }
 
 function FireExternalBlocker {
-    param([string]$Cwd, [string]$Classification = '', [string]$Reason = '', [string]$Exe = '', [string]$HookPath = $CiHook, [string]$Client = 'codex')
-    $argLine = '-NoLogo -NoProfile -File "' + $HookPath + '" -ReportExternalBlocker'
+    param([string]$Cwd, [string]$Classification = '', [string]$Reason = '', [string]$Exe = '', [string]$HookPath = $CiHook, [string]$Client = 'codex', [string]$WaitSha = '')
+    $argLine = '-NoLogo -NoProfile -File "' + $HookPath + '" ' + $(if ($WaitSha -eq '') { '-ReportExternalBlocker' } else { '-WaitForCi -ExpectedSha ' + $WaitSha })
     if ($Classification -ne '') { $argLine += ' -Classification ' + $Classification }
     if ($Reason -ne '') { $argLine += ' -Reason "' + $Reason + '"' }
     if ([string]::IsNullOrWhiteSpace($Exe)) {
@@ -87,7 +87,7 @@ function FireExternalBlocker {
     }
     if ((Get-Command Start-Process).Parameters.ContainsKey('Environment')) {
         $claudeProjectDir = if ($Client -eq 'claude') { $Cwd } else { '' }
-        $startArgs.Environment = @{ PATH = $env:PATH; GH_MOCK_DIR = $env:GH_MOCK_DIR; LOCALAPPDATA = $env:LOCALAPPDATA; CLAUDE_PROJECT_DIR = $claudeProjectDir }
+        $startArgs.Environment = @{ PATH = $env:PATH; GH_MOCK_DIR = $env:GH_MOCK_DIR; LOCALAPPDATA = $env:LOCALAPPDATA; CLAUDE_PROJECT_DIR = $claudeProjectDir; HOOKMAKER_CLIENT = $Client }
     }
     $proc = Start-Process @startArgs
     # Windows PowerShell can lose ExitCode for a redirected child without this handle.

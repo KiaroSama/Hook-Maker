@@ -74,13 +74,14 @@ function Invoke-CiStateGate {
     if ($stateOutcome -eq 'pending') {
         # A source-bound review or remote attempt can change without changing
         # HEAD. A cached label cannot outrank fresh exact-source evidence.
-        $script:prefetchedSnapshot = Get-CiRunSnapshot -RepoSlug $repoSlug -Sha $sha -ProjectRoot $cwd -Branch $branch
+        $script:prefetchedSnapshot = Get-CiRunSnapshot -RepoSlug $repoSlug -Sha $sha -ProjectRoot $cwd -Branch $branch -RemoteBranch $info.RemoteBranch
         if ($null -ne $script:prefetchedSnapshot) { return }
+        Write-WaitTerminal unverified $null
         $emit = Write-StopBlockResult -HookInput $hookInput -HookName 'Ci-Status-Check' -EventName $eventName -Reason ('Source UNVERIFIED: ' + $sha7 + '. Pending!=running; verify access/workload, UNKNOWN!=green.')
         exit $emit.ExitCode
     }
     $ageMinutes = ([DateTime]::UtcNow - $stateTime).TotalMinutes
-    if ($stateOutcome -eq 'failed' -and $ageMinutes -lt $failureCooldown) {
+    if ($stateOutcome -eq 'failed' -and $ageMinutes -lt $failureCooldown -and -not [IO.File]::Exists($waitPath)) {
         $emit = Write-StopBlockResult -HookInput $hookInput -HookName 'Ci-Status-Check' -EventName $eventName -Reason ('pushed commit ' + $sha7 + ' failed. Repair/push or note external blocker.')
         exit $emit.ExitCode
     }

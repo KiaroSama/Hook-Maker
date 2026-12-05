@@ -62,13 +62,14 @@ $fixtureState=Join-Path (Join-Path $env:LOCALAPPDATA 'HookMaker/state') ('CiStat
 $run.status='in_progress';$run.conclusion=$null
 [IO.File]::WriteAllText((Join-Path $MockDir 'raw-runs.json'),(@{total_count=1;workflow_runs=@($run)}|ConvertTo-Json -Depth 10 -Compress),$utf8)
 $initial=Fire -HookPath $reviewHook -Cwd $reviewRepo -EventName Stop -Extra @{session_id='reviewed-pending'}
-Check 'reviewed public Stop genuinely running remains advisory' ($initial.Exit-eq0-and$initial.Out-match'queued/in-progress'-and$initial.Out-match'await SHA'-and$initial.Out-notmatch'"decision"') $initial.Out
+Check 'reviewed public Stop running requests only silent continuation' ($initial.Exit-eq0-and$initial.Out-match'"decision":"block"'-and$initial.Out-match'\-WaitForCi'-and$initial.Out-notmatch'systemMessage') $initial.Out
 $run.status='completed';$run.conclusion='success'
 [IO.File]::WriteAllText((Join-Path $MockDir 'raw-runs.json'),(@{total_count=1;workflow_runs=@($run)}|ConvertTo-Json -Depth 10 -Compress),$utf8)
 foreach($hostKind in @('primary','framework')){
     $exe=if($hostKind-eq'framework'){'powershell.exe'}else{''}
     $result=Fire -HookPath $reviewHook -Cwd $reviewRepo -EventName Stop -Exe $exe -Extra @{session_id=('reviewed-'+$hostKind)}
-    Check ('reviewed public Stop manual matrix reusable skipped '+$hostKind) ($result.Exit-eq0-and$result.Out-match'Reports/UI UNVERIFIED'-and$result.Out-notmatch'"decision"'-and$result.Err-eq'') ($result.Out+$result.Err)
+    $expectedReport = if ($hostKind -eq 'primary') { $result.Out -match 'Reports/UI UNVERIFIED' } else { $result.Out -eq '' }
+    Check ('reviewed public Stop manual matrix reusable skipped '+$hostKind) ($result.Exit-eq0-and$expectedReport-and$result.Out-notmatch'"decision"'-and$result.Err-eq'') ($result.Out+$result.Err)
 }
 $lines=[IO.File]::ReadAllLines($fixtureState,[Text.Encoding]::UTF8)
 Check 'fresh terminal review replaces actual pending with validated provenance' ($lines[1]-ceq'verified'-and$lines[3]-ceq'ci-green'-and$lines[4]-match'reviewed')
@@ -76,10 +77,14 @@ Check 'fresh terminal review replaces actual pending with validated provenance' 
 $bad=$reviewJson|ConvertFrom-Json;$bad.workflows[0].jobs[4].rationale=''
 [IO.File]::WriteAllText($reviewPath,($bad|ConvertTo-Json -Depth 15 -Compress),$utf8)
 $unknown=Fire -HookPath $reviewHook -Cwd $reviewRepo -EventName Stop -Extra @{session_id='reviewed-unknown'}
-Check 'public Stop malformed review remains unproven not running' ($unknown.Out-match'UNPROVEN'-and$unknown.Out-notmatch'awaiting terminal') $unknown.Out
+Check 'public Stop malformed review after reporting remains silent' ($unknown.Out -eq '' -and $unknown.Err -eq '') $unknown.Out
 $lines=[IO.File]::ReadAllLines($fixtureState,[Text.Encoding]::UTF8)
 Check 'unknown workload uses distinct unproven state' ($lines[1]-ceq'unproven')
-Check 'malformed review prints selected enrollment recovery' ($unknown.Out-match'Set-CiWorkloadReview'-and$unknown.Out-match'_ci-policy.json')
+# An already reported wait remains closed. Exercise fresh review recovery separately.
+$waitKey=Get-ShortHash ('testowner/testrepo-ci-reviewed-skipped-entry|' + (Get-HeadSha $reviewRepo))
+[IO.File]::Delete((Join-Path (Join-Path $env:LOCALAPPDATA 'HookMaker/state') ('CiStatusCheck-Wait-'+$waitKey+'.json')))
+$unknown=Fire -HookPath $reviewHook -Cwd $reviewRepo -EventName Stop -Extra @{session_id='reviewed-recovery'}
+Check 'malformed review prints selected enrollment recovery when no waiter owns it' ($unknown.Out-match'Set-CiWorkloadReview'-and$unknown.Out-match'_ci-policy.json')
 [IO.File]::Move($reviewPath,($reviewPath+'.fixture'))
 try{
     $missing=Fire -HookPath $reviewHook -Cwd $reviewRepo -EventName Stop -Extra @{session_id='missing-reviewed-input'}

@@ -70,6 +70,7 @@ pwsh -NoProfile -File .\scripts\Update-Fleet.ps1 -WhatIf
 ## رفع مشکل و منابع
 
 - ‏⁧[مرجع هوک‌ها](docs/HOOKS-FA.md): رویدادها، تنظیمات و شیوهٔ گزارش هر هوک.⁩
+- ‏⁧[اجرای CI در ابر و انتظار بی‌صدا](docs/HOOKS-FA.md#ci-status-check) و [اجازهٔ اجرای محلی](docs/HOOKS-FA.md#test-run-guard): بررسی کامیت فعلی و استثنای اجرای محلی در هر دو کلاینت.⁩
 - ‏⁧[بازیابی آزمون و به‌روزرسانی](docs/TEST-HOOK-RECOVERY.md): رسیدگی به کارهای متوقف یا ناقص. رکورد بازیابی قدیمی، موفقیت اجرای تازه را ثابت نمی‌کند.⁩
 - ‏⁧[شواهد ورودی CI](docs/ci-input-evidence.md): بررسی بدون تغییر فایل‌هایی که گردش کار ممکن است بخواند.⁩
 - ‏⁧[تراکنش‌های ذخیره‌سازی](docs/STORAGE-TRANSACTIONS.md) و [ادامهٔ کار](docs/TASK-CONTINUATION-CONTRACT.md): داده‌هایی که Hook Maker پس از خطا یا راه‌اندازی دوباره حفظ می‌کند.⁩

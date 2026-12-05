@@ -54,7 +54,12 @@ function Read-CiProvenance {
             if($null-eq$end-or$end-gt$observed){return $null}
             if($end-lt$oldest){$oldest=$end}
         }
-        # Every required workflow, not just the newest, must postdate the failure.
+        # The trusted external job has no Actions run ID, but must also postdate the failure.
+        if ($proof.PSObject.Properties['circleCiCompletedUtc']) {
+            $externalEnd = ConvertTo-CiUtcTime $proof.circleCiCompletedUtc
+            if ($null -eq $externalEnd -or $externalEnd -gt $observed) { return $null }
+            if ($externalEnd -lt $oldest) { $oldest = $externalEnd }
+        }
         if($completed-ne$oldest){return $null}
         if($null-ne$FailureEndedUtc){
             $failure=ConvertTo-CiUtcTime $FailureEndedUtc

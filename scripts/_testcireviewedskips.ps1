@@ -37,6 +37,7 @@ function Invoke-CiReviewedSkipRegression {
     $script:SkipStatuses=@{sha=$sha;total_count=0;statuses=@()}
     function Read-CiWorkloadApi {
         param($Endpoint)
+        if ($Endpoint -ceq 'repos/owner/repo') { return [pscustomobject]@{full_name='owner/repo'; visibility='public'; private=$false} }
         if($Endpoint-match'/actions/runs\?'){return ($script:SkipRuns|ConvertTo-Json -Depth 15|ConvertFrom-Json)}
         if($Endpoint-match'/runs/6/attempts/1/jobs'){return ($script:OlderSkipJobs|ConvertTo-Json -Depth 15|ConvertFrom-Json)}
         if($Endpoint-match'/runs/7/attempts/2/jobs'){return ($script:SkipJobs|ConvertTo-Json -Depth 15|ConvertFrom-Json)}

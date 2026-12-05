@@ -10,6 +10,7 @@ $ciProofRoot = if ([IO.File]::Exists((Join-Path $PSScriptRoot '_ciprovenance.ps1
 . (Join-Path $PSScriptRoot '_civisibility.ps1')
 . (Join-Path $PSScriptRoot '_ciauxiliary.ps1')
 . (Join-Path $PSScriptRoot '_cigitleaks.ps1')
+. (Join-Path $PSScriptRoot '_ciprivate.ps1')
 
 function Read-CiWorkloadApi {
     param([string]$Endpoint)
@@ -75,7 +76,7 @@ function Get-CiWorkloadExpectation {
 }
 
 function Get-CiRunSnapshot {
-    param([string]$RepoSlug,[string]$Sha,[string]$ProjectRoot='',[string]$Branch='')
+    param([string]$RepoSlug,[string]$Sha,[string]$ProjectRoot='',[string]$Branch='',[string]$RemoteBranch=$Branch)
     try {
     if($null-eq(Get-Command gh -ErrorAction SilentlyContinue)){return $null}
     if((Get-Command Test-GhAuthenticated -ErrorAction SilentlyContinue)-and-not(Test-GhAuthenticated)){return $null}
@@ -106,13 +107,17 @@ function Get-CiRunSnapshot {
     $project=@($all|Where-Object{[string]$_.path-cmatch'^\.github/workflows/[^/]+\.ya?ml$'})
     $auxiliary=@($all|Where-Object{[string]$_.path-cnotmatch'^\.github/workflows/[^/]+\.ya?ml$'})
     $pending=New-Object Collections.Generic.List[string];$failed=New-Object Collections.Generic.List[string]
+    $approval=New-Object Collections.Generic.List[string]
     $gitleaksDefects=New-Object Collections.Generic.List[string]
     $infra=New-Object Collections.Generic.List[string];$parts=New-Object Collections.Generic.List[string]
     foreach($run in $all){
         $entry='run '+$run.id
         $parts.Add(([string]$run.id+'|'+$run.run_attempt+'|'+$run.path+'|'+$run.status+'|'+$run.conclusion))
+        if ($run.status -cin @('waiting','action_required') -or $run.conclusion -ceq 'action_required') { $approval.Add($entry) }
         if($run.status-cne'completed'){$pending.Add($entry)}
-        elseif($run.conclusion-ceq'skipped'-and((Test-IsGitleaksCheck ([string]$run.path+' '+[string]$run.name)))){$gitleaksDefects.Add('Gitleaks / Gitleaks secret scan (push) skipped ('+$entry+'; workflow defect: must execute green on push, never skipped)')}
+        elseif ($run.conclusion -ceq 'skipped' -and (Test-IsGitleaksCheck ($run.path + ' ' + (Get-Field $run 'name')))) {
+            $gitleaksDefects.Add('Gitleaks / Gitleaks secret scan (push) skipped ('+$entry+'; workflow defect: must execute green on push, never skipped)')
+        }
         elseif($run.conclusion-cin@('failure','startup_failure')){$failed.Add($entry)}
         elseif($run.conclusion-cne'success'){$infra.Add($entry+' ['+$run.conclusion+']')}
     }
@@ -126,6 +131,16 @@ function Get-CiRunSnapshot {
         }
     }
     $proven=$null-ne$expected;$proofRuns=New-Object Collections.Generic.List[object]
+    $private = Get-Field $expected 'PrivateWorkload'
+    $privateReady = $false; $sengiProven = $false; $pushScanProven = $false; $circleProven = $false; $circle = $null
+    $mainProven = $false; $scanExpected = $false
+    if ($null -ne $expected) {
+        $scanExpected = @($expected.Workflows | Where-Object { $_.Path -cmatch '^\.github/workflows/gitleaks\.ya?ml$' }).Count -gt 0
+    }
+    if ($null -ne $private) {
+        $privateReady = $RemoteBranch -ceq $Branch -and (Get-CiRepositoryVisibility $RepoSlug) -ceq 'private' -and (Get-CiRemoteTip $RepoSlug $RemoteBranch) -ceq $Sha
+        if (-not $privateReady) { $proven=$false; $workloadReason='Private CI UNVERIFIED: repository visibility or current remote tip does not match the reviewed binding.' }
+    }
     $requiredCheckIds=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     $skippedCheckIds=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     $validatedCheckIds=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
@@ -145,7 +160,11 @@ function Get-CiRunSnapshot {
         foreach($workflow in @($expected.Workflows)){
             $matching=@($project|Where-Object{$_.path-ceq$workflow.Path-and$_.event-ceq$workflow.Event-and($_.head_branch-ceq$workflow.Branch-or((Get-Field $workflow 'branchEquivalent')-is[bool]-and(Get-Field $workflow 'branchEquivalent')-eq$true-and-not[string]::IsNullOrWhiteSpace([string](Get-Field $workflow 'branchRationale'))-and@(Get-Field $workflow 'equivalentTo')-ccontains$_.head_branch))-and($workflow.Id-eq''-or[string]$_.workflow_id-ceq[string]$workflow.Id)}|Sort-Object {[long]$_.id} -Descending)
             $current=@($matching|Where-Object{$_.head_branch-ceq$workflow.Branch})
-            if($current.Count-eq0){$proven=$false;continue}
+            if($current.Count-eq0){
+                $proven=$false
+                if ($privateReady -and $workflow.Branch -ceq $Branch) { $pending.Add('expected workflow '+$workflow.Path) }
+                continue
+            }
             # Commit checks may include older successful runs. Validate their own
             # attempts too; only the latest supplies required checks and freshness.
             foreach($run in $matching){
@@ -205,6 +224,12 @@ function Get-CiRunSnapshot {
                     if($null-eq$stepEnd-or$stepEnd-gt$end){$proven=$false;continue}
                     if($stepEnd-lt$runEnd){$runEnd=$stepEnd}
                 }
+                if ($workflow.Branch -ceq $Branch -or [string]::IsNullOrWhiteSpace($Branch)) {
+                    $scan = $workflow.Path -cmatch '^\.github/workflows/gitleaks\.ya?ml$'
+                    if ($scan -and $workflow.Event -ceq 'push' -and $job.name -ceq 'Gitleaks secret scan') { $pushScanProven = $true }
+                    if (-not $scan -and ([string]$workflow.Path+' '+[string](Get-Field $run 'name')+' '+[string]$job.name) -notmatch '(?i)gitleaks|codeql|semgrep|security scan|dependabot|dependency review') { $mainProven = $true }
+                    if ($privateReady -and $workflow.Path -ceq (Get-Field $private 'linuxWorkflow') -and $job.name -ceq (Get-Field $private 'linuxJob')) { $sengiProven = Test-CiSengiJob $private $job }
+                }
             }
             if($runEnd-eq[DateTimeOffset]::MaxValue){$proven=$false;continue}
             if($latest){
@@ -236,29 +261,57 @@ function Get-CiRunSnapshot {
             if([string](Get-Field $check 'id')-cnotmatch'^[1-9][0-9]*$'-or-not$checkIds.Add([string](Get-Field $check 'id'))-or(Get-Field $check 'head_sha')-cne$Sha){$checksComplete=$false;$commitChecksSafe=$false}
             if((Get-Field $check 'conclusion')-ceq'skipped'-and(Test-IsGitleaksCheck ([string](Get-Field $check 'name')))){[void]$skippedCheckIds.Remove([string](Get-Field $check 'id'));$gitleaksDefects.Add('Gitleaks / '+[string](Get-Field $check 'name')+' (push) skipped (workflow defect: must execute green on push, never skipped)')}
             $expectedConclusion=if($skippedCheckIds.Contains([string](Get-Field $check 'id'))){'skipped'}else{'success'}
-            if((Get-Field $check 'status')-cne'completed'-or(Get-Field $check 'conclusion')-cne$expectedConclusion){$commitChecksSafe=$false}
-            $checkParts.Add('check|'+(Get-Field $check 'id')+'|'+(Get-Field $check 'status')+'|'+(Get-Field $check 'conclusion'))
+            $checkStatus=[string](Get-Field $check 'status'); $checkEnd=[string](Get-Field $check 'conclusion'); $checkId=[string](Get-Field $check 'id')
+            if ($checkStatus -cin @('waiting','action_required') -or $checkEnd -ceq 'action_required') { $approval.Add('check '+$checkId) }
+            if ($checkStatus -cin @('queued','in_progress','requested','pending')) { $pending.Add('check '+$checkId) }
+            if($checkStatus-cne'completed'-or$checkEnd-cne$expectedConclusion){$commitChecksSafe=$false}
+            $checkParts.Add('check|'+$checkId+'|'+$checkStatus+'|'+$checkEnd)
         }
         foreach($requiredId in $requiredCheckIds){if(-not$checkIds.Contains($requiredId)){$proven=$false}}
         $contexts=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
         foreach($state in $st){
             if([string]::IsNullOrWhiteSpace([string](Get-Field $state 'context'))-or-not$contexts.Add([string](Get-Field $state 'context'))){$checksComplete=$false;$commitChecksSafe=$false}
-            if((Get-Field $state 'state')-cne'success'){$commitChecksSafe=$false}
-            $checkParts.Add('status|'+(Get-Field $state 'context')+'|'+(Get-Field $state 'state'))
+            $stateValue=[string](Get-Field $state 'state')
+            if ($stateValue -ceq 'pending') { $pending.Add('commit status') }
+            if($stateValue-cne'success'){$commitChecksSafe=$false}
+            $checkParts.Add('status|'+(Get-Field $state 'context')+'|'+$stateValue)
         }
         [string[]]$checkOrder=$checkParts.ToArray();[Array]::Sort($checkOrder,[StringComparer]::Ordinal)
         $checkFingerprint=Get-RepositoryIdentityHash ($checkOrder-join"`n")
         if(-not$commitChecksSafe-or$cr.Count-eq0){$proven=$false}
+        if ($privateReady -and $checksComplete) {
+            $circle = Get-CiCircleObservation -Binding $private -Checks $cr -Statuses $st -Sha $Sha
+            switch ($circle.State) {
+                'pending' { $pending.Add('CircleCI Windows'); $proven=$false }
+                'unverified' { $workloadReason='CircleCI Windows UNVERIFIED: check/status issuer or result does not match the reviewed binding.'; $proven=$false }
+                'success' { $circleProven=$true; if ($circle.CompletedUtc -lt $oldest) { $oldest=$circle.CompletedUtc } }
+            }
+        }
     }
+    if ($null -ne $private -and -not ($sengiProven -and $pushScanProven -and $circleProven)) { $proven=$false }
+    if (-not $mainProven -or ($scanExpected -and -not $pushScanProven)) { $proven=$false }
     $billing=@()
     if($failed.Count-gt0-and(Get-Command Test-CiBillingBlocked -ErrorAction SilentlyContinue)-and(Test-CiBillingBlocked -RepoSlug $RepoSlug -Sha $Sha)){$billing=$failed.ToArray();$failed.Clear()}
+    # An external Windows failure is never explained away by an Actions annotation.
+    if ($null -ne $private -and $privateReady -and $checksComplete -and $circle.State -eq 'failed') { $failed.Add('CircleCI Windows') }
     foreach($defect in $gitleaksDefects){if(-not$failed.Contains($defect)){$failed.Add($defect)}}
     if($proven-and$proofRuns.Count-ne@($expected.Workflows).Count){$proven=$false}
     $allSuccess=$proven-and$project.Count-gt0-and$pending.Count-eq0-and$failed.Count-eq0-and$infra.Count-eq0-and$billing.Count-eq0
+    if ($allSuccess -and $null -eq $private) {
+        $vis = Get-CiRepositoryVisibility $RepoSlug
+        if ($vis -cne 'public') {
+            $allSuccess = $false
+            $workloadReason = if ($vis -ceq 'private') { 'Private CI UNVERIFIED: enroll Sengi Linux and CircleCI Windows with Set-CiWorkloadReview.ps1.' }
+                else { 'CI UNVERIFIED: Confirm GitHub repository visibility before choosing a hosted route.' }
+        }
+    }
     [string[]]$orderedParts=$parts.ToArray();[Array]::Sort($orderedParts,[StringComparer]::Ordinal)
     $fingerprint=Get-RepositoryIdentityHash (($orderedParts-join"`n")+'|'+$checkFingerprint)
     $provenance=$null
-    if($allSuccess){$provenance=[pscustomobject]@{schema=1;repository=$RepoSlug;sha=$Sha;outcome='ci-green';observedUtc=[DateTimeOffset]::UtcNow.ToString('o');completedUtc=$oldest.ToString('o');workloadFingerprint=$fingerprint;sourceFingerprint=$expected.SourceFingerprint;runs=$proofRuns.ToArray()}}
-    return [pscustomobject]@{Runs=$project;AuxiliaryRuns=$auxiliary;PendingRuns=$pending.ToArray();FailedRuns=$failed.ToArray();InfraRuns=$infra.ToArray();BillingRuns=$billing;Fingerprint=$fingerprint;AllSuccess=$allSuccess;Provenance=$provenance;ChecksComplete=$checksComplete;CommitChecksSafe=$commitChecksSafe;WorkloadReason=$workloadReason}
+    if($allSuccess){
+        $provenance=[pscustomobject]@{schema=1;repository=$RepoSlug;sha=$Sha;outcome='ci-green';observedUtc=[DateTimeOffset]::UtcNow.ToString('o');completedUtc=$oldest.ToString('o');workloadFingerprint=$fingerprint;sourceFingerprint=$expected.SourceFingerprint;runs=$proofRuns.ToArray()}
+        if ($circleProven) { $provenance | Add-Member -NotePropertyName circleCiCompletedUtc -NotePropertyValue $circle.CompletedUtc.ToString('o') }
+    }
+    return [pscustomobject]@{Runs=$project;AuxiliaryRuns=$auxiliary;PendingRuns=$pending.ToArray();ApprovalRuns=$approval.ToArray();FailedRuns=$failed.ToArray();InfraRuns=$infra.ToArray();BillingRuns=$billing;Fingerprint=$fingerprint;AllSuccess=$allSuccess;Provenance=$provenance;ChecksComplete=$checksComplete;CommitChecksSafe=$commitChecksSafe;WorkloadReason=$workloadReason;PrivateDualProof=($allSuccess -and $privateReady)}
     } catch { return $null }
 }

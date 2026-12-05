@@ -280,7 +280,13 @@ function Invoke-CiWorkloadRegression {
                 [pscustomobject]@{Name='core';Labels=@($label);Steps=@('Run validation');MainSteps=@([pscustomobject]@{Name='Run validation';Required=$true;Uses=''})}
             })
         }
-        return [pscustomobject]@{SourceFingerprint=('c'*64);Workflows=@([pscustomobject]@{Path='.github/workflows/ci.yml';Id='9';Event='workflow_dispatch';Branch='main';Jobs=$expectedJobs})}
+        $workflows=@([pscustomobject]@{Path='.github/workflows/ci.yml';Id='9';Event='workflow_dispatch';Branch='main';Jobs=$expectedJobs})
+        $private = $null
+        if ($script:WorkloadCase -like 'private-*') {
+            $workflows+= [pscustomobject]@{Path='.github/workflows/gitleaks.yml';Id='10';Event='push';Branch='main';Jobs=@([pscustomobject]@{Name='Gitleaks secret scan';Steps=@('Run scan')})}
+            $private=[pscustomobject]@{linuxWorkflow='.github/workflows/ci.yml';linuxJob='native';linuxLabels=@('sengi-ubuntu-24.04');linuxRunnerGroup='Sengi';windowsContext='ci/windows';windowsAppId='321';windowsCreatorId='654';windowsTargetPrefix='https://app.circleci.com/pipelines/github/owner/repo/'}
+        }
+        return [pscustomobject]@{SourceFingerprint=('c'*64);Workflows=$workflows;PrivateWorkload=$private}
     }
     function Invoke-GhBounded {
         param([string[]]$ArgumentList)
@@ -294,6 +300,37 @@ function Invoke-CiWorkloadRegression {
         if($script:WorkloadCase-eq'neutral'){$run.conclusion='neutral'}
         if($script:WorkloadCase-eq'api-error'){$global:LASTEXITCODE=1;return ''}
         if($ArgumentList[0]-eq'run'){return (@($run)|ConvertTo-Json -Depth 8 -Compress)}
+        if ($script:WorkloadCase -like 'private-*') {
+            $case=$script:WorkloadCase
+            $scan=@{id=8;workflow_id=10;run_attempt=1;head_sha=$script:WorkloadSha;head_repository=@{full_name='owner/repo'};repository=@{full_name='owner/repo'};path='.github/workflows/gitleaks.yml';event='push';head_branch='main';status='completed';conclusion='success'}
+            if ($case -eq 'private-skipped-scan') { $scan.conclusion='skipped' }
+            if ($endpoint -ceq 'repos/owner/repo') { return (@{full_name='owner/repo';visibility=$(if($case-eq'private-public'){'public'}else{'private'});private=($case-ne'private-public')}|ConvertTo-Json -Compress) }
+            if ($endpoint -ceq 'repos/owner/repo/branches/main') { return (@{commit=@{sha=$(if($case-eq'private-moved-tip'){'e'*40}else{$script:WorkloadSha})}}|ConvertTo-Json -Compress) }
+            if ($endpoint -match '/actions/runs\?') {
+                $items=@(if($case-ne'private-scan-only'){$run};$scan)
+                return (@{total_count=$items.Count;workflow_runs=$items}|ConvertTo-Json -Depth 8 -Compress)
+            }
+            if ($endpoint -match '/attempts/\d+/jobs') {
+                $id=if($endpoint-match'/runs/8/'){8}else{7};$check=if($id-eq8){13}else{12}
+                $job=@{id=$check;check_run_url=('https://api.github.com/repos/owner/repo/check-runs/'+$check);run_id=$id;run_attempt=$(if($id-eq8-or$case-eq'private-wrong-attempt'){1}else{2});head_sha=$script:WorkloadSha;name=$(if($id-eq8){'Gitleaks secret scan'}else{'native'});status='completed';conclusion='success';runner_group_name=$(if($case-eq'private-wrong-group'){'Default'}else{'Sengi'});labels=@('sengi-ubuntu-24.04');completed_at='2026-10-17T09:59:00Z';steps=@(@{number=1;name=$(if($id-eq8){'Run scan'}else{'Run validation'});status='completed';conclusion='success';completed_at='2026-10-17T09:58:00Z'})}
+                return (@{total_count=1;jobs=@($job)}|ConvertTo-Json -Depth 8 -Compress)
+            }
+            if ($endpoint -match '/check-runs') {
+                $items=@(if($case-ne'private-scan-only'){@{id=12;head_sha=$script:WorkloadSha;status='completed';conclusion='success'}};@{id=13;head_sha=$script:WorkloadSha;name='Gitleaks secret scan';status='completed';conclusion=$scan.conclusion})
+                if ($case -notin @('private-missing','private-status','private-wrong-creator','private-wrong-url')) {
+                    $items+=@{id=31;name='ci/windows';app=@{id=$(if($case-eq'private-wrong-app'){333}else{321})};head_sha=$(if($case-eq'private-wrong-sha'){'d'*40}else{$script:WorkloadSha});status=$(if($case-eq'private-late'){'queued'}else{'completed'});conclusion=$(if($case-eq'private-failed'){'failure'}else{'success'});completed_at='2026-10-17T09:59:00Z'}
+                }
+                return (@{total_count=$items.Count;check_runs=$items}|ConvertTo-Json -Depth 8 -Compress)
+            }
+            if ($endpoint -match '/status') {
+                $items=@(if($case-in@('private-status','private-wrong-creator','private-wrong-url')){@{context='ci/windows';state='success';creator=@{id=$(if($case-eq'private-wrong-creator'){655}else{654})};target_url=$(if($case-eq'private-wrong-url'){'https://app.circleci.com/pipelines/github/owner/other/42'}else{'https://app.circleci.com/pipelines/github/owner/repo/42'});updated_at='2026-10-17T09:59:00Z'}})
+                return (@{sha=$script:WorkloadSha;total_count=$items.Count;state='pending';statuses=$items}|ConvertTo-Json -Depth 8 -Compress)
+            }
+        }
+        if ($endpoint -ceq 'repos/owner/repo') {
+            if ($script:WorkloadCase -ceq 'unknown-visibility') { $global:LASTEXITCODE=1; return '' }
+            return '{"full_name":"owner/repo","visibility":"public","private":false}'
+        }
         if($endpoint-match'/actions/runs\?'){
             if($script:WorkloadCase-like'zero-*'){return '{"total_count":0,"workflow_runs":[]}'}
             $items=@(if($script:WorkloadCase-eq'duplicate'){$run;$run}else{$run})
@@ -340,11 +377,20 @@ function Invoke-CiWorkloadRegression {
         }
         $global:LASTEXITCODE=1;return ''
     }
-    foreach($case in @('matrix-wrong-branch','matrix-wrong-event','matrix-complete','matrix-missing','matrix-duplicate-label','matrix-wrong-attempt','matrix-skipped','matrix-extra','matrix-failed','matrix-cancelled','matrix-timeout','matrix-wrong-sha','matrix-pending-status','zero-status-pending','zero-check-failed','zero-check-pending','zero-check-partial','zero-status-failed','zero-clean','bot','complete','skipped-job','skipped-step','wrong-attempt','wrong-repo','wrong-sha','partial','duplicate','neutral','api-error','partial-jobs','missing-step-time')){
+    foreach ($case in @('private-check','private-status','private-missing','private-late','private-wrong-app','private-wrong-creator','private-wrong-url','private-wrong-sha','private-failed','private-skipped-scan','private-scan-only','private-wrong-group','private-wrong-attempt','private-public','private-moved-tip')) {
+        $script:WorkloadCase=$case
+        $snapshot=Get-CiRunSnapshot -RepoSlug owner/repo -Sha $script:WorkloadSha -Branch main
+        $shouldPass=$case-in@('private-check','private-status')
+        Check ('V106 paired provider result: '+$case) ($null-ne$snapshot-and$snapshot.AllSuccess-eq$shouldPass-and$snapshot.PrivateDualProof-eq$shouldPass)
+        if($case-in@('private-missing','private-late')){Check ('V106 external pending: '+$case) ($null-ne$snapshot-and@($snapshot.PendingRuns -match 'CircleCI').Count-gt0)}
+        if($case-eq'private-failed'){Check 'V106 external failure is real workload failure' ($null-ne$snapshot-and@($snapshot.FailedRuns -match 'CircleCI').Count-gt0-and$snapshot.BillingRuns.Count-eq0)}
+    }
+    foreach($case in @('matrix-wrong-branch','matrix-wrong-event','matrix-complete','matrix-missing','matrix-duplicate-label','matrix-wrong-attempt','matrix-skipped','matrix-extra','matrix-failed','matrix-cancelled','matrix-timeout','matrix-wrong-sha','matrix-pending-status','zero-status-pending','zero-check-failed','zero-check-pending','zero-check-partial','zero-status-failed','zero-clean','bot','complete','unknown-visibility','skipped-job','skipped-step','wrong-attempt','wrong-repo','wrong-sha','partial','duplicate','neutral','api-error','partial-jobs','missing-step-time')){
         $script:WorkloadCase=$case
         $snapshot=Get-CiRunSnapshot -RepoSlug 'owner/repo' -Sha $script:WorkloadSha
         $green=$null-ne$snapshot-and$snapshot.AllSuccess
         Check ('required workload '+$case) ($green-eq($case-in@('complete','matrix-complete')))
+        if($case-eq'unknown-visibility'){Check 'unknown visibility refuses otherwise complete CI evidence' ($null-ne$snapshot-and-not$snapshot.AllSuccess-and$null-eq$snapshot.Provenance-and$snapshot.WorkloadReason-match'Confirm.*visibility')}
         if($case-like'zero-*'){Check ('zero Actions independently verifies checks/statuses '+$case) ($null-ne$snapshot-and$snapshot.CommitChecksSafe-eq($case-eq'zero-clean'))}
         if($case-eq'bot'){Check 'auxiliary-only success leaves documentation route reachable' ($null-ne$snapshot-and$snapshot.Runs.Count-eq0)}
         if($case-eq'complete'){
